@@ -1,0 +1,18 @@
+[Unit]
+Description=Vigil: read-only snapshot of the user's data (btrfs)
+Documentation=file:/etc/vigil/snapshots.toml
+ConditionKernelCommandLine=!vigil.disable=1
+
+[Service]
+Type=oneshot
+ExecStart=@BIN@/vigil snapshots take
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+# Deleting a snapshot needs CAP_SYS_ADMIN.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native

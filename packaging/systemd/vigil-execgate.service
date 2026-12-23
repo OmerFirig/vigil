@@ -1,0 +1,44 @@
+[Unit]
+Description=Vigil exec gate (a program on a malware list does not start even once)
+Documentation=file:/etc/vigil/hashes.txt
+ConditionKernelCommandLine=!vigil.disable=1
+After=vigil-core.service local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# Not in vigil.slice: every start of a program waits for this process, and
+# the processor limit of the others would slow the whole machine down.
+ExecStart=@BIN@/vigil-execgate
+Restart=always
+RestartSec=5
+# No WatchdogSec=: a gate that hangs stops systemd too, so it has a watchdog
+# process of its own.
+NotifyAccess=main
+TimeoutStopSec=3
+LimitCORE=0
+Nice=-5
+OOMScoreAdjust=-900
+LimitMEMLOCK=infinity
+MemoryMax=128M
+TasksMax=16
+NoNewPrivileges=yes
+# SYS_ADMIN: fanotify permission events. DAC_READ_SEARCH: marks on files
+# only their owner reads. DAC_OVERRIDE: core's admin socket belongs to the
+# vigil user.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service fanotify_init fanotify_mark mlockall name_to_handle_at
+SystemCallFilter=~@mount @swap @reboot @module @raw-io @obsolete
+
+[Install]
+WantedBy=multi-user.target

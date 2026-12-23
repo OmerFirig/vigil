@@ -1,0 +1,41 @@
+# Lists of known malware (SHA-256) and YARA rules for the file scanner. Vigil never fetches
+# them by itself: once a day `vigil notify` asks on the desktop, and after
+# "Yes" and an administrator password runs:   vigil signatures update
+# Only downloads: no file, hash or name from this machine is sent.
+#
+# A list is plain text over https: one SHA-256 per line, then optionally
+# ; , : or a space and a name. Other lines are ignored.
+#
+# `rules` is a .tar.gz of YARA rules. Rules that only concern Windows
+# programs, need a YARA module (pe) or are marked as weak hints by their
+# authors are left out. Your own rules: /etc/vigil/yara/*.yar
+
+# false: never ask on the desktop.
+ask = true
+
+[[feed]]
+name = "eset"
+credit = "ESET Research, github.com/eset/malware-ioc, BSD 2-Clause"
+# Every file of this GitHub repository whose name ends in `suffix`.
+github = "eset/malware-ioc"
+branch = "master"
+suffix = ".sha256"
+
+[[feed]]
+name = "signature-base"
+credit = "Florian Roth, github.com/Neo23x0/signature-base, Detection Rule License 1.1"
+url = "https://raw.githubusercontent.com/Neo23x0/signature-base/master/iocs/hash-iocs.txt"
+
+[[feed]]
+name = "elastic-rules"
+credit = "Elastic, github.com/elastic/protections-artifacts, Elastic License 2.0"
+rules = "https://codeload.github.com/elastic/protections-artifacts/tar.gz/refs/heads/main"
+include = ["yara/rules/Linux_", "yara/rules/Multi_"]
+suffix = ".yar"
+
+[[feed]]
+name = "signature-base-rules"
+credit = "Florian Roth, github.com/Neo23x0/signature-base, Detection Rule License 1.1"
+rules = "https://codeload.github.com/Neo23x0/signature-base/tar.gz/refs/heads/master"
+include = ["yara/"]
+suffix = ".yar"

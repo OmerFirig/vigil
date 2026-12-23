@@ -1,0 +1,45 @@
+[Unit]
+Description=Vigil sensor (eBPF events and kernel deny maps)
+Documentation=file:///etc/vigil/vigil.toml
+ConditionKernelCommandLine=!vigil.disable=1
+# Start before the network comes up (DESIGN §22 phase 2: early start), so
+# services that open ports at boot are watched from their first exec.
+# No default dependencies: ordered after sysinit.target, "before
+# network-pre" closed a cycle with cloud-init's network units on cloud
+# images (review I5). Only local file systems and tmpfiles are needed.
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+# Ready (sd_notify) only once every program is attached: "active" means
+# watching, and network-pre waits for it.
+Type=notify
+NotifyAccess=main
+User=vigil
+Group=vigil
+Slice=vigil.slice
+# Before the scanners and helpers of the same slice.
+CPUWeight=500
+ExecStart=@BIN@/vigil-sensor serve --socket /run/vigil/sensor.sock --self-protect
+# CAP_DAC_READ_SEARCH: open watched credential files in every home to learn
+# their kernel keys (no new power: CAP_BPF + CAP_PERFMON read kernel memory).
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+LimitMEMLOCK=infinity
+LimitNOFILE=65536
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/run/vigil
+Restart=on-failure
+# A daemon that hangs, or that somebody froze, is killed and started again.
+WatchdogSec=60
+WatchdogSignal=SIGKILL
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,109 @@
+# Vigil: architecture and threat model
+
+[Türkçe](THREAT_MODEL.tr.md) · [README](../README.md) · State: 2026-12-23
+
+A summary for people who want to judge the design in ten minutes. Vigil is
+experimental: no independent expert has audited it, most of the code was
+written with AI coding tools, and enforce mode has only run in test VMs. The
+open questions at the end are the ones where I need help.
+
+## Goal
+
+Notice an intrusion on a single Linux host, desktop or small server, contain
+it within a moment, explain it, and make every containment reversible except a
+kill. Vigil is an additional layer. It does not replace updates, a firewall,
+SELinux/AppArmor or backups.
+
+## Architecture
+
+| Part | Runs as | Job |
+|---|---|---|
+| eBPF programs | kernel | BPF LSM hooks and tracepoints. Report events; refuse exec, executable mappings and binds listed in deny maps; refuse interference with Vigil |
+| `vigil-sensor` | user `vigil`; `CAP_BPF`, `CAP_PERFMON`, `CAP_DAC_READ_SEARCH` | loads the programs, reads two ring buffers (critical, bulk), keeps the list of watched files |
+| `vigil-core` | user `vigil`; no capabilities, no network, seccomp | process tree, port table, 98 rules, arbiter, decision log |
+| `vigil-responder` | root | freeze and kill (cgroup v2), nftables, file quarantine, undo records. Accepts typed actions, no commands or scripts |
+| `vigil-scan` | root with 3 capabilities, no network | hash lists, byte patterns, YARA subset, after a program started |
+| `vigil-execgate` (optional) | root with 3 capabilities, no network | fanotify: a file is checked before it runs; allows after 200 ms without an answer |
+
+Path of a decision: kernel event, sensor, core. A rule makes a finding, findings
+form a case, the arbiter checks the proposed action (protected assets, profile
+ceiling, rate limits, shadow mode), the log record is written, the responder acts.
+
+The parts talk over Unix sockets and check the peer's uid with `SO_PEERCRED`.
+Changing state needs root. Members of the group `vigil-view` may read, with
+secrets in command lines masked. No part listens on the network.
+
+## What is trusted
+
+- the kernel, its BPF verifier and LSM framework, and the boot chain
+- PID 1 (systemd), which may always stop Vigil
+- root when it installs, configures and stops Vigil
+- file identity as the kernel gives it: device, inode, generation, btrfs subvolume
+
+**Not** trusted: process names, `argv`, paths seen in a private mount
+namespace, names of user-created cgroups, file contents, network names.
+
+## Attackers
+
+| Attacker | What Vigil does today | What remains |
+|---|---|---|
+| **Remote, through a service** (web shell, reverse shell, download and run) | rules on descent and behaviour; freeze, kill, deny the file, block the port or remote address | the first command runs; a payload that stays inside the server process and touches nothing watched is not seen |
+| **Malware running as the user** (infostealer, bad package, ransomware) | watches first access to browser, key and wallet files, persistence places, mass rewriting of documents | the triggering read has already succeeded, only what follows is stopped; about 20 files are lost before a ransomware freeze; X11 key logging is not seen |
+| **Local user who wants root** | a process that becomes root without a system call that grants it is frozen | an exploit that never starts a program afterwards is missed |
+| **Local user against Vigil** | event budgets per process and per user, reserved ring buffer, bounded queues, limits per user on the socket | on a crowded CPU, Linux 7 skips some fork events (up to about 1 % measured); wrongly triggering a response against someone else is limited by the arbiter, not ruled out |
+| **Root, without kernel code** | signals, ptrace, access to Vigil's BPF objects and writes to its cgroups are refused | `systemctl stop` works by design; changes to Vigil's files are reported, **not** refused; a reboot with `vigil.disable=1` works and is reported only afterwards, if Vigil starts again |
+| **Kernel control** | module and BPF loads from unusual places are reported | Vigil is defeated. Out of scope |
+
+## If a part of Vigil is taken over
+
+- **Core** parses the most hostile data. It has no capabilities, but it
+  commands the responder. The responder re-checks some things itself (where a
+  quarantined file lies, that resolvers and gateways are not blocked). It does
+  **not** re-check protected processes for freeze and kill: that check exists
+  only in core's arbiter. A compromised core can therefore freeze or kill any
+  process, which is denial of service. No way from there to root code
+  execution is known to me.
+- **Sensor** can load BPF programs and read any file. Treat it as equal to
+  root. It also shares the uid `vigil` with core, so the responder, which checks
+  only the uid, would accept its commands.
+- **Responder, scanner and exec gate** are root. The scanner and gate read
+  hostile files; parsers are safe Rust with limits on size and work, but have
+  not been fuzzed.
+
+## Failure behaviour
+
+Vigil fails open. No BPF object is pinned, so denies disappear with the sensor.
+Lost events, lag and a full disk raise an alarm. The exec gate has its own
+watchdog process. An action waits until its record is on disk; other records may
+lose the last second in a power cut. The log's hash chain shows changes inside
+it, but root can rewrite the whole chain unless a hash was sent elsewhere
+(`vigil alerts` includes one in its messages).
+
+## Evidence so far
+
+836 host tests and 86 VM scripts on Debian 12/13, Ubuntu 24.04, Fedora 45 and
+Arch, kernels 6.1 to 7.x. In a VM, starting a program costs about 30 to 45 µs
+more; the idle services use about 1 % of one CPU and 140 to 160 MiB together
+(measured shortly before the last fixes). There is no measured false-positive
+rate, no test against real malware families, and no comparison with other tools.
+
+## Questions for reviewers
+
+1. **Hooks.** Exec is reported from `bprm_committed_creds`, denies sit in
+   `bprm_check_security`, `mmap_file` and `file_mprotect`, connections in
+   `socket_connect` and `socket_sendmsg`. `io_uring` passes
+   the same hooks and has a VM test. Which other ways to run code or to connect
+   get past this set?
+2. **Root against Vigil.** With signals, ptrace, `bpf()` and cgroup writes
+   refused, what is the simplest way left for root to silence the sensor without
+   systemd and without a kernel module?
+3. **The core/responder boundary.** Is it worth repeating the protection check
+   in the responder and giving the sensor its own uid, or is a compromised core
+   lost anyway?
+4. **Response as a weapon.** How would you make Vigil freeze or block something
+   its victim needs?
+5. **Rules.** Which of the freezing rules in
+   [`rules.toml`](../packaging/etc/rules.toml) would you never enable on a server?
+
+Known findings that are still open are listed in the files under
+[`docs/decisions/`](decisions/) ("Deferred minors").

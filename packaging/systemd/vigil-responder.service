@@ -1,0 +1,37 @@
+[Unit]
+Description=Vigil responder (executes approved actions, keeps undo records)
+ConditionKernelCommandLine=!vigil.disable=1
+# Start before the network comes up (DESIGN §22 phase 2: early start), so
+# services that open ports at boot are watched from their first exec.
+# No default dependencies: ordered after sysinit.target, "before
+# network-pre" closed a cycle with cloud-init's network units on cloud
+# images (review I5). Only local file systems and tmpfiles are needed.
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+After=vigil-sensor.service
+# Restarts gave up: release everything rather than leave it frozen.
+OnFailure=vigil-thaw.service
+
+[Service]
+Type=simple
+Slice=vigil.slice
+# Before the scanners and helpers of the same slice.
+CPUWeight=500
+ExecStart=@BIN@/vigil-responder --core-uid @CORE_UID@
+# Quarantined processes live below this unit's cgroup. Stopping or
+# restarting the responder must not kill them; a deliberate stop thaws them.
+Delegate=yes
+KillMode=process
+ProtectControlGroups=no
+ExecStopPost=@BIN@/vigil-responder --thaw-all
+Restart=on-failure
+# A daemon that hangs, or that somebody froze, is killed and started again.
+WatchdogSec=120
+WatchdogSignal=SIGKILL
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

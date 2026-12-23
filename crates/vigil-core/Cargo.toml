@@ -1,0 +1,20 @@
+[package]
+name = "vigil-core"
+description = "Vigil core: process tree, rule modules, cases, decisions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vigil-proto = { path = "../vigil-proto" }
+vigil-arbiter = { path = "../vigil-arbiter" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+vigil-store = { path = "../vigil-store" }
+vigil-runtime = { path = "../vigil-runtime" }
+serde_json = "1"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+signal-hook = "0.3"
+libc = "0.2"
+regex-lite = "0.1"

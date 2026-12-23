@@ -1,0 +1,10 @@
+[Unit]
+Description=Vigil: thaw quarantined processes after the responder failed for good
+# Started by OnFailure= of vigil-responder.service once systemd gives up
+# restarting it, so a dead responder never leaves processes frozen.
+
+[Service]
+Type=oneshot
+# Only Vigil's own units may write to Vigil's cgroups.
+Slice=vigil.slice
+ExecStart=@BIN@/vigil-responder --thaw-all --only-if-failed --quarantine-base /sys/fs/cgroup/vigil.slice/vigil-responder.service/quarantine

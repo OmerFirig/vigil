@@ -1,0 +1,13 @@
+[project]
+name = "vigil-training"
+version = "0.0.1"
+description = "Vigil data and training pipeline"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["jsonschema>=4", "pyarrow>=15", "zstandard>=0.22"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

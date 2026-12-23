@@ -1,0 +1,27 @@
+[package]
+name = "vigil-gui"
+description = "Vigil desktop app: what Vigil blocked, undo, and per-rule settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vigil-gui"
+path = "src/main.rs"
+
+[dependencies]
+vigil-proto = { path = "../vigil-proto" }
+vigil-cli = { path = "../vigil-cli" }
+anyhow = "1"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+# Software rendering only: no GPU driver code in the process.
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "thread-pool", "smol", "x11", "wayland"] }
+
+# examples/gui_shot.rs draws the screens without a window. Same versions as
+# iced's own dependencies: nothing new is built.
+[dev-dependencies]
+iced_runtime = "0.14"
+iced_graphics = "0.14"

@@ -1,0 +1,94 @@
+# Signatures of the file scanner (`vigil scan`, vigil-scan.service).
+# This file belongs to Vigil and is replaced on upgrades. Your own SHA-256
+# hashes go into /etc/vigil/hashes.txt (one per line, then an optional name).
+#
+# A signature matches when every string of `all` is in the file and at least
+# `any_min` (default 1) of the strings of `any`. "hex:..." writes bytes.
+# `file`: elf | script | any. `severity`: medium | high.
+# A match only notifies: byte patterns can also be in tools that study malware.
+
+[[signature]]
+id = "eicar_test_file"
+title = "EICAR anti-malware test file (harmless)"
+file = "any"
+severity = "medium"
+all = ["hex:45494341522d5354414e444152442d414e544956495255532d544553542d46494c45"]
+
+[[signature]]
+id = "mirai"
+title = "Mirai botnet"
+file = "elf"
+severity = "high"
+any = ["LCOGQGPTGP", "/dev/misc/watchdog", "/bin/busybox MIRAI", "MIRAI: applet not found", "TSource Engine Query"]
+any_min = 2
+
+[[signature]]
+id = "gafgyt"
+title = "Gafgyt/Bashlite botnet"
+file = "elf"
+severity = "high"
+any = ["LOLNOGTFO", "UDP Flooding %s", "TCP Flooding %s", "JUNK Flooding %s", "HOLD Flooding %s", "REPORT %s:%s:"]
+any_min = 2
+
+[[signature]]
+id = "tsunami"
+title = "Tsunami/Kaiten IRC bot"
+file = "elf"
+severity = "high"
+any = ["NOTICE %s :TSUNAMI <target> <secs>", "NOTICE %s :Kaiten wa goraku", "NOTICE %s :UNKNOWN <target> <secs>", "NOTICE %s :PAN <target> <port> <secs>"]
+any_min = 2
+
+[[signature]]
+id = "meterpreter"
+title = "Meterpreter (Mettle) payload"
+file = "elf"
+severity = "high"
+any = ["core_negotiate_tlv_encryption", "stdapi_sys_process_execute", "stdapi_fs_file_expand_path", "mettlesploit"]
+any_min = 2
+
+[[signature]]
+id = "sliver"
+title = "Sliver command-and-control implant"
+file = "elf"
+severity = "high"
+any = ["github.com/bishopfox/sliver/", "sliverpb.", "SliverRPC"]
+any_min = 2
+
+[[signature]]
+id = "merlin"
+title = "Merlin command-and-control agent"
+file = "elf"
+severity = "high"
+any = ["github.com/Ne0nd0g/merlin/", "github.com/Ne0nd0g/merlin-agent/"]
+
+[[signature]]
+id = "diamorphine"
+title = "Diamorphine kernel rootkit"
+file = "elf"
+severity = "high"
+any = ["diamorphine_secret", "diamorphine_init", "diamorphine_cleanup"]
+any_min = 2
+
+[[signature]]
+id = "process_hider"
+title = "Library that hides processes (libprocesshider)"
+file = "elf"
+severity = "high"
+all = ["process_to_filter", "/proc/self/fd/%d", "readdir"]
+
+[[signature]]
+id = "xmrig"
+title = "XMRig cryptocurrency miner"
+file = "elf"
+severity = "medium"
+all = ["donate-level"]
+any = ["xmrig", "stratum+tcp://", "randomx", "cryptonight"]
+any_min = 2
+
+[[signature]]
+id = "linpeas"
+title = "linPEAS privilege escalation scanner"
+file = "script"
+severity = "medium"
+any = ["linpeas", "PEASS-ng", "peass-ng"]
+any_min = 2

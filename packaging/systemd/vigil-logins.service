@@ -1,0 +1,41 @@
+[Unit]
+Description=Vigil login guard (tells core about guessed passwords in the journal)
+Documentation=file:/etc/vigil/vigil.toml
+ConditionKernelCommandLine=!vigil.disable=1
+After=vigil-core.service
+# No Wants=: this one starts again when core is gone, and would bring back a
+# core the owner stopped.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Slice=vigil.slice
+ExecStart=@BIN@/vigil logins --watch
+StateDirectory=vigil-logins
+Restart=always
+RestartSec=5
+MemoryMax=64M
+NoNewPrivileges=yes
+# Root's files (the journal) need no capability. DAC_OVERRIDE: core's admin
+# socket belongs to the vigil user.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

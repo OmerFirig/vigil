@@ -1,0 +1,17 @@
+# Read-only btrfs snapshots, so that files destroyed by a program (ransomware)
+# can be taken back. Turned on with:  sudo packaging/install.sh --snapshots
+# or:                                 sudo systemctl enable --now vigil-snapshot.timer
+#
+# A snapshot costs nothing at first; it keeps the space of files deleted or
+# changed later until it expires. Other subvolumes below a path are not
+# included: list them too.
+#
+#   vigil snapshots                    list
+#   vigil snapshots restore /home/me/Documents
+
+paths = ["/home"]
+# The newest snapshot of each of the last 24 hours and 7 days is kept.
+hourly = 24
+daily = 7
+# With less free space than this, the oldest snapshot goes first.
+min_free_percent = 10

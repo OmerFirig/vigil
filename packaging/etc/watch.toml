@@ -1,0 +1,251 @@
+# Sensitive files Vigil watches in every home directory (/root and users
+# with uid >= 1000 under /home or /var/home). Patterns are relative to the
+# home; `*` matches within one path component; symbolic links are never
+# followed. `dir = true`: the directory's direct children are watched.
+# Every first open of a watched file by a process becomes a file_access
+# event; rules in rules.toml decide what is suspicious.
+#
+# `write = true`: only changes count (writes, and files renamed, linked or
+# created there), also for files that do not exist yet. Patterns that start
+# with `/` name system files; those must belong to root.
+
+[[watch]]
+class = "browser_secrets"
+patterns = [
+  # Firefox and forks. Flatpak and Snap copies are not watched: their
+  # browsers run in private mount namespaces, where paths cannot be trusted
+  # to tell the browser from an impostor.
+  ".mozilla/firefox/*/cookies.sqlite", ".mozilla/firefox/*/logins.json", ".mozilla/firefox/*/key4.db",
+  ".librewolf/*/cookies.sqlite", ".librewolf/*/logins.json", ".librewolf/*/key4.db",
+  ".waterfox/*/cookies.sqlite", ".waterfox/*/logins.json", ".waterfox/*/key4.db",
+  # Newer Firefox and its forks keep profiles under XDG ~/.config.
+  ".config/mozilla/firefox/*/cookies.sqlite", ".config/mozilla/firefox/*/logins.json", ".config/mozilla/firefox/*/key4.db",
+  ".zen/*/cookies.sqlite", ".zen/*/logins.json", ".zen/*/key4.db",
+  ".config/zen/*/cookies.sqlite", ".config/zen/*/logins.json", ".config/zen/*/key4.db",
+  ".floorp/*/cookies.sqlite", ".floorp/*/logins.json", ".floorp/*/key4.db",
+  # Chromium family: Local State holds the key that decrypts the rest.
+  ".config/google-chrome/Local State", ".config/google-chrome/*/Cookies", ".config/google-chrome/*/Network/Cookies",
+  ".config/google-chrome/*/Login Data", ".config/google-chrome/*/Login Data For Account", ".config/google-chrome/*/Web Data",
+  ".config/chromium/Local State", ".config/chromium/*/Cookies", ".config/chromium/*/Network/Cookies",
+  ".config/chromium/*/Login Data", ".config/chromium/*/Login Data For Account", ".config/chromium/*/Web Data",
+  ".config/BraveSoftware/Brave-Browser/Local State", ".config/BraveSoftware/Brave-Browser/*/Network/Cookies",
+  ".config/BraveSoftware/Brave-Browser/*/Login Data", ".config/BraveSoftware/Brave-Browser/*/Web Data",
+  ".config/vivaldi/Local State", ".config/vivaldi/*/Network/Cookies", ".config/vivaldi/*/Login Data",
+  ".config/microsoft-edge/Local State", ".config/microsoft-edge/*/Network/Cookies", ".config/microsoft-edge/*/Login Data",
+  ".config/opera/Local State", ".config/opera/Network/Cookies", ".config/opera/Login Data",
+  ".config/net.imput.helium/Local State", ".config/net.imput.helium/*/Network/Cookies", ".config/net.imput.helium/*/Cookies",
+  ".config/net.imput.helium/*/Login Data", ".config/net.imput.helium/*/Login Data For Account", ".config/net.imput.helium/*/Web Data",
+]
+
+[[watch]]
+class = "ssh_keys"
+patterns = [".ssh/id_rsa", ".ssh/id_ecdsa", ".ssh/id_ed25519", ".ssh/id_dsa", ".ssh/id_ecdsa_sk", ".ssh/id_ed25519_sk", ".ssh/*.pem"]
+
+[[watch]]
+class = "keyrings"
+dir = true
+patterns = [".local/share/keyrings", ".local/share/kwalletd", ".gnupg/private-keys-v1.d", ".password-store", ".password-store/*"]
+
+[[watch]]
+class = "wallets"
+dir = true
+patterns = [".electrum/wallets", ".ethereum/keystore", ".config/Exodus/exodus.wallet", ".config/Electrum/wallets"]
+
+# Browser wallet extensions (MetaMask and others) keep their vaults in
+# per-extension LevelDB directories: the main target of infostealers.
+# They belong to the browser, like its cookies.
+[[watch]]
+class = "browser_secrets"
+dir = true
+patterns = [
+  ".config/google-chrome/*/Local Extension Settings/*", ".config/chromium/*/Local Extension Settings/*",
+  ".config/BraveSoftware/Brave-Browser/*/Local Extension Settings/*",
+  ".config/net.imput.helium/*/Local Extension Settings/*",
+]
+
+[[watch]]
+class = "wallets"
+patterns = [".bitcoin/wallet.dat", ".bitcoin/wallets/*/wallet.dat", ".litecoin/wallet.dat"]
+
+[[watch]]
+class = "cloud_tokens"
+patterns = [
+  ".aws/credentials", ".config/gcloud/credentials.db", ".config/gcloud/application_default_credentials.json",
+  ".azure/msal_token_cache.json", ".kube/config", ".docker/config.json", ".git-credentials", ".config/gh/hosts.yml",
+  ".netrc", ".npmrc", ".pypirc", ".cargo/credentials.toml", ".config/rclone/rclone.conf",
+]
+
+# Where programs put themselves to be started again (phase 3A).
+[[watch]]
+class = "user_start"
+write = true
+patterns = [
+  ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
+  ".config/fish/config.fish", ".xprofile", ".xinitrc", ".xsession", ".xsessionrc", ".pam_environment", ".ssh/rc",
+  ".config/hypr/hyprland.conf", ".config/hypr/hyprland.lua", ".config/sway/config", ".config/i3/config", ".config/niri/config.kdl",
+  ".config/labwc/autostart", ".config/river/init", ".config/bspwm/bspwmrc", ".config/openbox/autostart", ".config/awesome/rc.lua",
+]
+
+[[watch]]
+class = "user_start"
+write = true
+dir = true
+patterns = [
+  ".config/autostart", ".config/autostart-scripts", ".config/plasma-workspace/env", ".config/environment.d", ".config/fish/conf.d",
+  ".config/systemd/user", ".config/systemd/user/*", ".local/share/systemd/user",
+]
+
+[[watch]]
+class = "ssh_access"
+write = true
+patterns = [".ssh/authorized_keys", ".ssh/authorized_keys2", "/etc/ssh/sshd_config"]
+
+[[watch]]
+class = "ssh_access"
+write = true
+dir = true
+patterns = ["/etc/ssh/sshd_config.d"]
+
+[[watch]]
+class = "system_start"
+write = true
+patterns = [
+  "/etc/ld.so.preload", "/etc/crontab", "/etc/anacrontab", "/etc/rc.local", "/etc/profile", "/etc/bash.bashrc", "/etc/bashrc",
+  "/etc/environment", "/etc/zsh/zshenv", "/etc/zsh/zshrc", "/etc/zsh/zprofile", "/etc/inittab",
+]
+
+[[watch]]
+class = "system_start"
+write = true
+dir = true
+patterns = [
+  "/etc/systemd/system", "/etc/systemd/system/*", "/etc/systemd/user", "/etc/systemd/user/*", "/usr/local/lib/systemd/system",
+  "/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly", "/var/spool/cron", "/var/spool/cron/crontabs",
+  "/etc/init.d", "/etc/profile.d", "/etc/xdg/autostart", "/etc/update-motd.d", "/etc/udev/rules.d", "/etc/ld.so.conf.d",
+  "/etc/NetworkManager/dispatcher.d", "/etc/systemd/system-generators", "/etc/systemd/user-generators", "/usr/local/lib/systemd/system-generators",
+  "/etc/modules-load.d", "/etc/modprobe.d", "/etc/apt/apt.conf.d", "/etc/pacman.d/hooks", "/etc/dnf/plugins", "/etc/logrotate.d",
+  "/etc/dbus-1/system.d", "/etc/kernel/install.d", "/etc/kernel/postinst.d", "/etc/grub.d", "/etc/mkinitcpio.conf.d",
+  "/etc/initramfs-tools/hooks", "/etc/initramfs-tools/scripts/*", "/etc/network/if-up.d", "/etc/network/if-pre-up.d", "/etc/network/if-down.d",
+  "/etc/networkd-dispatcher/*", "/etc/dhcp/dhclient-enter-hooks.d", "/etc/dhcp/dhclient-exit-hooks.d", "/etc/ppp/ip-up.d",
+  "/etc/rsyslog.d", "/etc/sysctl.d", "/etc/audit/rules.d",
+]
+
+# Places that belong to packages: every update writes there, so Vigil keeps no
+# earlier versions of them. Anything but a package manager is told.
+[[watch]]
+class = "system_parts"
+write = true
+dir = true
+patterns = [
+  "/usr/lib/systemd/system", "/usr/lib/systemd/user", "/usr/lib/systemd/system-generators", "/run/systemd/system", "/run/systemd/system-generators",
+  "/usr/lib/modules-load.d", "/usr/lib/modprobe.d", "/usr/lib/udev/rules.d", "/usr/share/libalpm/hooks", "/usr/share/dbus-1/system-services",
+  "/usr/share/dbus-1/system.d", "/usr/lib/initcpio/hooks", "/usr/lib/initcpio/install",
+]
+
+# The system's own programs and libraries.
+[[watch]]
+class = "system_programs"
+write = true
+dir = true
+patterns = ["/usr/bin", "/usr/sbin", "/usr/lib/systemd", "/usr/lib", "/usr/lib64", "/usr/lib/*-linux-gnu"]
+
+# Loaded by every Python program, unasked.
+[[watch]]
+class = "system_parts"
+write = true
+patterns = ["/usr/lib/python3*/sitecustomize.py", "/usr/lib/python3/dist-packages/sitecustomize.py", "/usr/lib/python3*/site-packages/sitecustomize.py"]
+
+[[watch]]
+class = "user_start"
+write = true
+patterns = [".local/lib/python3*/site-packages/usercustomize.py", ".local/lib/python3*/site-packages/sitecustomize.py"]
+
+# Stands before the real program in most users' PATH: a false sudo hears the
+# password.
+[[watch]]
+class = "command_shadow"
+write = true
+patterns = [
+  ".local/bin/sudo", ".local/bin/su", ".local/bin/doas", ".local/bin/pkexec", ".local/bin/ssh", ".local/bin/passwd", ".local/bin/gpg",
+  "bin/sudo", "bin/su", "bin/doas", "bin/pkexec", "bin/ssh", "bin/passwd", "bin/gpg",
+  "/usr/local/bin/sudo", "/usr/local/bin/su", "/usr/local/bin/doas", "/usr/local/bin/pkexec", "/usr/local/bin/ssh", "/usr/local/bin/passwd",
+]
+
+# Policies install extensions that a person cannot remove, and set a proxy or
+# a start page; user.js overrides Firefox's settings at every start.
+[[watch]]
+class = "browser_control"
+write = true
+dir = true
+patterns = [
+  "/etc/chromium/policies/managed", "/etc/opt/chrome/policies/managed", "/etc/opt/edge/policies/managed", "/etc/brave/policies/managed",
+  "/etc/opt/vivaldi/policies/managed", "/etc/firefox/policies", "/usr/lib/firefox/distribution", "/usr/share/chromium/extensions",
+  "/usr/share/google-chrome/extensions", "/opt/google/chrome/extensions",
+]
+
+[[watch]]
+class = "browser_control"
+write = true
+patterns = [".mozilla/firefox/*/user.js", ".config/mozilla/firefox/*/user.js", ".librewolf/*/user.js", ".zen/*/user.js", ".config/zen/*/user.js"]
+
+# Whom this machine believes: names of other machines and certificates.
+[[watch]]
+class = "network_trust"
+write = true
+patterns = ["/etc/hosts", "/etc/nsswitch.conf"]
+
+[[watch]]
+class = "network_trust"
+write = true
+dir = true
+patterns = ["/usr/local/share/ca-certificates", "/etc/ca-certificates/trust-source/anchors", "/etc/pki/ca-trust/source/anchors"]
+
+# Who may become root, and how logins are checked.
+[[watch]]
+class = "privileges"
+write = true
+patterns = ["/etc/sudoers", "/etc/doas.conf"]
+
+[[watch]]
+class = "privileges"
+write = true
+dir = true
+patterns = ["/etc/sudoers.d", "/etc/pam.d", "/etc/polkit-1/rules.d"]
+
+# The programs that check a password, one file each.
+[[watch]]
+class = "system_parts"
+write = true
+dir = true
+patterns = ["/usr/lib/security", "/usr/lib64/security", "/usr/lib/*-linux-gnu/security"]
+
+[[watch]]
+class = "accounts"
+write = true
+patterns = ["/etc/passwd", "/etc/group"]
+
+# Reads count here: the hashes can be tried at home, the host keys let another
+# machine pose as this one. A change replaces the file: the second entry.
+[[watch]]
+class = "password_hashes"
+patterns = ["/etc/shadow", "/etc/gshadow", "/etc/ssh/ssh_host_*_key"]
+
+[[watch]]
+class = "password_hashes"
+write = true
+patterns = ["/etc/shadow", "/etc/gshadow"]
+
+# Vigil's own settings and programs: an attacker's first change would be here.
+[[watch]]
+class = "vigil"
+write = true
+dir = true
+patterns = ["/etc/vigil", "/etc/vigil/rules.d"]
+
+[[watch]]
+class = "vigil"
+write = true
+patterns = [
+  "/usr/local/bin/vigil", "/usr/local/bin/vigil-core", "/usr/local/bin/vigil-sensor", "/usr/local/bin/vigil-responder",
+  "/usr/bin/vigil", "/usr/bin/vigil-core", "/usr/bin/vigil-sensor", "/usr/bin/vigil-responder",
+]

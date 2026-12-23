@@ -1,0 +1,11 @@
+[Unit]
+Description=Vigil: daily scan for known malware on the disk
+
+[Timer]
+OnCalendar=daily
+# Not together with everything else that runs at midnight or after a boot.
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

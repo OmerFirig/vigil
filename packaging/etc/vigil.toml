@@ -1,0 +1,59 @@
+# Vigil configuration. Changes take effect when vigil-core restarts.
+# What was set in the desktop app or with a command (mode, ceiling, profile,
+# listed_hash, login_block_minutes, new_keyboard,
+# service_habits) wins over this file.
+
+# shadow: decide and log what would be done, never act.
+# enforce: act. Switch at runtime with `sudo vigil mode enforce`.
+mode = "shadow"
+
+# Highest authority for automatic actions:
+# observe | notify | contain (freeze, deny) | remediate (+ kill) | full
+ceiling = "remediate"
+
+# desktop | server (selects rule behaviour, e.g. home directories)
+profile = "desktop"
+
+# Privacy-filtered training recording (zstd JSON Lines), off by default.
+# record_dir = "/var/lib/vigil/records"
+
+# Disk budget of the hash-chained decision log (/var/lib/vigil/decisions).
+# Finished segments are compressed; beyond the budget the oldest are
+# removed after an alarm record names them (`vigil decisions verify`
+# reports where the kept chain starts).
+# decision_log_max_mb = 500
+
+# Space set aside next to the decision log and released when the disk is
+# full, so decisions (and a disk_full alarm) are still written. 0: none.
+# decision_log_reserve_mb = 64
+
+# Rolling budget of the training recording: the oldest files go first.
+# record_max_mb = 5120
+
+# Address blocks (block_remote) undo themselves after this many minutes
+# (0: never).
+block_addr_ttl_minutes = 60
+
+# A running program whose file is on a list of known malware (exact SHA-256:
+# hashes.txt and the downloaded lists).
+# contain: freeze it and refuse new starts, both undoable | notify
+# Matches of patterns (signatures, YARA rules) always only notify.
+listed_hash = "contain"
+
+# An address that guesses passwords over SSH is kept out for this many
+# minutes, then 6 and 24 times as long (0: only tell). Never: the local
+# network, addresses of protected.toml, and where somebody logged in from
+# during the last 30 days.
+login_block_minutes = 60
+
+# A keyboard connected over USB that was not here before. A stick can pretend
+# to be one and type commands.
+# notify | hold: switch it off until `sudo vigil keyboards allow` (enforce
+# mode only, and never the only keyboard)
+new_keyboard = "notify"
+
+# Vigil learns which programs each system service runs and what kinds of
+# places it connects to. After seven days without anything new, the first new
+# thing is told once (`vigil habits`).
+# notify | off
+service_habits = "notify"

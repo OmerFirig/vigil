@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0
+     Every change from the desktop app runs `pkexec @VIGIL_BIN@ ...`:
+     an administrator password each time, never remembered. -->
+<policyconfig>
+  <vendor>Vigil</vendor>
+  <action id="org.vigil.manage">
+    <description>Change what Vigil blocks, or undo what it did</description>
+    <description xml:lang="tr">Vigil'in neyi engellediğini değiştir ya da yaptığını geri al</description>
+    <message>Authentication is required to change Vigil's protection: $(command_line)</message>
+    <message xml:lang="tr">Vigil'in korumasını değiştirmek için kimlik doğrulaması gerekiyor: $(command_line)</message>
+    <icon_name>security-high</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@VIGIL_BIN@</annotate>
+  </action>
+</policyconfig>

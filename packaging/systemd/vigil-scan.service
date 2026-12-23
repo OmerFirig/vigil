@@ -1,0 +1,41 @@
+[Unit]
+Description=Vigil file scanner (known malware among the programs that run; notifies only)
+Documentation=file:/etc/vigil/signatures.toml
+ConditionKernelCommandLine=!vigil.disable=1
+After=vigil-core.service
+# No Wants=: this one starts again when core is gone, and would bring back a
+# core the owner stopped.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Slice=vigil.slice
+ExecStart=@BIN@/vigil scan --watch
+StateDirectory=vigil-scan
+Restart=always
+RestartSec=5
+Nice=10
+CPUWeight=20
+CPUQuota=25%
+IOSchedulingClass=idle
+MemoryMax=384M
+NoNewPrivileges=yes
+# Reads any program, also in containers and private /tmp directories
+# (/proc/<pid>/exe and /proc/<pid>/root need SYS_PTRACE); writes nothing.
+# DAC_OVERRIDE: core's admin socket belongs to the vigil user.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_SYS_PTRACE
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Vigil
+Comment=See what Vigil blocked, undo it, and choose what it blocks
+Comment[tr]=Vigil'in neyi engellediğini gör, geri al ve neyi engelleyeceğini seç
+Exec=vigil-gui
+Icon=security-high
+Terminal=false
+Categories=System;Security;

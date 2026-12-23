@@ -1,0 +1,12 @@
+[Unit]
+Description=Vigil defender (resource limits for all Vigil processes)
+
+[Slice]
+# DESIGN §6.2/§6.3: core + standard modules stay within 1 GB. The 2 % CPU
+# average is measured; this quota (one processor) is the hard ceiling for
+# bursts. With 25 % anybody could blind Vigil for seconds by starting many
+# programs, and a large build did it by accident. The scanners have limits
+# of their own.
+MemoryMax=1G
+MemoryHigh=900M
+CPUQuota=100%

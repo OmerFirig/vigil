@@ -1,0 +1,10 @@
+# Executables Vigil never acts on (exact paths; `*` matches within one
+# path component). PID 1, Vigil itself, session leaders, systemd daemons,
+# display servers and the sshd listener are always protected.
+paths = []
+
+# Addresses or ranges Vigil never blocks (block_remote), e.g. your office,
+# log or backup hosts: ["203.0.113.7", "198.51.100.0/24", "2001:db8::/48"].
+# Resolvers, gateways, the peers of SSH sessions to this host and the host's
+# own addresses are always protected.
+addrs = []

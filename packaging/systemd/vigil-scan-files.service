@@ -1,0 +1,33 @@
+[Unit]
+Description=Vigil: scheduled scan for known malware on the disk (notifies only)
+Documentation=file:/etc/vigil/scan.toml
+ConditionKernelCommandLine=!vigil.disable=1
+After=vigil-core.service
+# Not on battery.
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+Slice=vigil.slice
+ExecStart=@BIN@/vigil scan --scheduled
+StateDirectory=vigil-scan
+Nice=19
+CPUWeight=idle
+CPUQuota=25%
+IOSchedulingClass=idle
+MemoryMax=384M
+NoNewPrivileges=yes
+# DAC_OVERRIDE: core's admin socket belongs to the vigil user.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

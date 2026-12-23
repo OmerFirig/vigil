@@ -1,0 +1,13 @@
+Vigil
+Copyright 2026 OmerFirig
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Exception: the eBPF programs in crates/vigil-ebpf/ (vigil.bpf.c and vigil.h)
+are licensed under the GNU General Public License, version 2 or (at your
+option) any later version (see LICENSES/GPL-2.0-or-later.txt). The Linux
+kernel lets only GPL-compatible programs use the BPF LSM hooks and many of
+the helpers Vigil needs.
+
+The Geologica fonts in crates/vigil-gui/fonts/ are under the SIL Open Font
+License 1.1 (see OFL.txt there). Third-party crates keep their own licences.

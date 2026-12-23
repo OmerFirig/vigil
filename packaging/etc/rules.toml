@@ -1,0 +1,1718 @@
+# Vigil rules (rule language: docs/specs/2026-12-08-phase-1c-rules-design.md).
+#
+# This file is replaced on install. Put your own lists, macros and rules in
+# /etc/vigil/rules.d/*.toml: a list name that already exists is extended,
+# and `disable = ["rule_id"]` switches a shipped rule off.
+#
+# Identity is the kernel-resolved path of the executable, never the process
+# name. Path patterns: `*` matches any characters except `/`. Exemptions
+# must use trusted_exe or root_exe (paths from private mount namespaces can
+# be faked; the checker rejects raw paths under `not`).
+
+[lists]
+temp_dirs = ["/tmp", "/var/tmp", "/dev/shm"]
+# Tools that legitimately run programs from temporary directories
+# (Go test binaries, AppImages, Chromium helpers): prefixes, not globs.
+temp_exempt_prefixes = ["/tmp/go-build", "/tmp/.mount_", "/tmp/.org.chromium."]
+home_dirs = ["/home", "/var/home", "/root"]
+
+shells = [
+  "/usr/bin/sh", "/usr/bin/bash", "/usr/bin/dash", "/usr/bin/zsh", "/usr/bin/ash", "/usr/bin/fish",
+  "/usr/bin/ksh", "/usr/bin/mksh", "/usr/bin/yash",
+  "/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/bin/ash", "/bin/fish", "/bin/ksh", "/bin/mksh",
+]
+busybox_paths = ["/bin/busybox", "/usr/bin/busybox", "/sbin/busybox", "/usr/sbin/busybox"]
+busybox_shell_applets = ["sh", "ash", "hush", "bash"]
+
+# Script interpreters whose one-liners can open reverse shells.
+interpreters = [
+  "/usr/bin/python*", "/usr/local/bin/python*", "/usr/bin/perl*", "/usr/bin/ruby*", "/usr/bin/php*",
+  "/usr/bin/node", "/usr/bin/nodejs", "/usr/bin/lua*", "/usr/bin/tclsh*",
+]
+netcats = [
+  "/usr/bin/nc", "/usr/bin/nc.openbsd", "/usr/bin/nc.traditional", "/usr/bin/ncat", "/usr/bin/netcat",
+  "/bin/nc", "/bin/nc.openbsd", "/bin/nc.traditional", "/bin/netcat",
+]
+socats = ["/usr/bin/socat", "/bin/socat"]
+
+# Tier 1 servers never start shells as part of normal work.
+tier1_servers = [
+  "/usr/sbin/nginx", "/usr/bin/nginx", "/usr/bin/caddy",
+  "/usr/bin/redis-server", "/usr/sbin/redis-server", "/usr/sbin/mysqld", "/usr/bin/mysqld",
+  "/usr/sbin/mariadbd", "/usr/bin/mariadbd", "/usr/bin/mongod",
+]
+# Tier 2 servers may start shells (PHP exec(), CGI, FastCGI, archive_command, ...):
+# alone they only notify; together with another finding the case is critical.
+tier2_servers = [
+  "/usr/sbin/php-fpm*", "/usr/bin/php-fpm*", "/usr/sbin/apache2", "/usr/sbin/httpd", "/usr/bin/httpd",
+  "/usr/lib/postgresql/*/bin/postgres", "/usr/bin/postgres", "/usr/sbin/lighttpd", "/usr/bin/lighttpd",
+]
+# System units of servers. Everything a server starts stays in its unit's
+# cgroup, however deep: nesting shells does not hide it. Only units under
+# system.slice count (users cannot create those).
+server_units = [
+  "nginx.service", "apache2.service", "httpd.service", "php*-fpm.service", "php-fpm*.service", "lighttpd.service",
+  "caddy.service", "mysql.service", "mysqld.service", "mariadb.service", "postgresql*.service", "redis*.service",
+  "valkey*.service", "mongod.service",
+]
+# `go test` / `go run` start their binaries from /tmp/go-build*.
+go_tools = ["/usr/bin/go", "/usr/lib/go/bin/go", "/usr/local/go/bin/go", "/usr/lib/go-*/bin/go", "/usr/lib/golang/bin/go"]
+# `cargo test` runs examples from /tmp/rustdoctest*, `cargo install` builds in
+# /tmp/cargo-install*.
+rust_temp_prefixes = ["/tmp/rustdoctest", "/tmp/cargo-install"]
+rust_tools = [
+  "/usr/bin/cargo", "/usr/bin/rustdoc", "/usr/lib/rustup/bin/*", "/usr/local/cargo/bin/*", "/usr/local/rustup/toolchains/*/bin/*",
+  "/home/*/.cargo/bin/*", "/home/*/.rustup/toolchains/*/bin/*", "/root/.cargo/bin/*", "/root/.rustup/toolchains/*/bin/*",
+]
+# yarn puts a small script named `node` there, pip the tools a package is
+# built with.
+build_temp_prefixes = ["/tmp/yarn--", "/tmp/pip-build-env-", "/tmp/pip-install-", "/tmp/pip-req-build-"]
+# Language runtimes count as tier 2 servers only on the server profile: on a
+# desktop, node and java are development tools that start shells all day.
+runtime_servers = ["/usr/bin/node", "/usr/bin/nodejs", "/usr/lib/jvm/*/bin/java", "/usr/bin/java"]
+
+# A shell below one of these is an interactive session, not a payload.
+terminals = [
+  "/usr/bin/kitty", "/usr/bin/alacritty", "/usr/bin/foot", "/usr/bin/footclient", "/usr/bin/wezterm-gui",
+  "/usr/libexec/gnome-terminal-server", "/usr/lib/gnome-terminal-server", "/usr/bin/gnome-terminal",
+  "/usr/bin/konsole", "/usr/bin/xterm", "/usr/bin/urxvt", "/usr/bin/xfce4-terminal", "/usr/bin/tilix",
+  "/usr/bin/tmux", "/usr/bin/screen", "/usr/bin/ghostty", "/usr/bin/kgx", "/usr/bin/ptyxis",
+  "/usr/sbin/sshd", "/usr/bin/sshd", "/usr/lib/ssh/sshd-session", "/usr/libexec/openssh/sshd-session",
+  "/usr/lib/openssh/sshd-session", "/usr/share/code/code", "/opt/visual-studio-code/code",
+  "/usr/lib/code/code", "/usr/bin/sudo", "/usr/bin/su", "/usr/bin/login",
+]
+
+package_managers = [
+  "/usr/bin/apt*", "/usr/bin/dpkg", "/usr/bin/pacman", "/usr/bin/dnf*", "/usr/bin/rpm", "/usr/bin/yum",
+  "/usr/bin/zypper", "/sbin/apk", "/usr/bin/flatpak", "/usr/lib/snapd/snapd", "/usr/bin/yay", "/usr/bin/paru",
+  "/usr/lib/packagekitd", "/usr/libexec/packagekitd", "/usr/lib/packagekit/packagekitd", "/usr/bin/unattended-upgrade*", "/usr/*bin/aptd",
+  "/usr/*bin/dpkg-preconfigure", "/usr/*bin/dpkg-reconfigure", "/usr/bin/microdnf", "/usr/bin/rpm-ostree", "/usr/bin/pamac*",
+]
+container_runtimes = ["/usr/bin/runc", "/usr/sbin/runc", "/usr/bin/crun", "/usr/local/bin/runc", "/usr/bin/runsc"]
+
+# Tool lists for the baseline rules. Kernel-resolved paths: symlinks such as
+# /usr/sbin/iptables or /sbin/insmod resolve to xtables-*-multi and kmod.
+awks = ["/usr/bin/*awk", "/bin/*awk"]
+script_cmds = ["/usr/bin/script", "/bin/script"]
+setuid_programs = [
+  "/usr/bin/pkexec", "/usr/*bin/sudo", "/*bin/sudo", "/usr/bin/sudo-rs", "/usr/*bin/su", "/*bin/su", "/usr/bin/doas",
+  "/usr/bin/passwd", "/bin/passwd", "/usr/bin/chsh", "/usr/bin/chfn", "/usr/bin/newgrp", "/usr/bin/gpasswd",
+  "/usr/bin/mount", "/bin/mount", "/usr/bin/umount", "/bin/umount", "/usr/bin/fusermount*", "/bin/fusermount*",
+]
+privilege_tools = [
+  "/usr/*bin/sudo", "/*bin/sudo", "/usr/bin/sudo-rs", "/usr/*bin/su", "/*bin/su", "/usr/bin/pkexec", "/usr/bin/doas",
+  "/usr/bin/run0",
+]
+# Programs a tier 1 server never runs itself (webshells do).
+server_tools = [
+  "/usr/bin/id", "/bin/id", "/usr/bin/whoami", "/bin/whoami", "/usr/bin/uname", "/bin/uname", "/usr/bin/hostname",
+  "/bin/hostname", "/usr/*bin/ifconfig", "/*bin/ifconfig", "/usr/*bin/ip", "/*bin/ip", "/usr/bin/ps", "/bin/ps",
+  "/usr/bin/curl", "/usr/bin/wget", "/usr/bin/nmap", "/usr/bin/getent", "/usr/bin/w", "/usr/bin/who",
+  "/usr/bin/netstat", "/bin/netstat", "/usr/*bin/ss", "/bin/ss", "/usr/bin/base64", "/usr/bin/xxd", "/usr/bin/find",
+  "/usr/bin/cat", "/bin/cat", "/usr/bin/ls", "/bin/ls",
+]
+account_tools = [
+  "/usr/*bin/useradd", "/*bin/useradd", "/usr/*bin/adduser", "/*bin/adduser", "/usr/*bin/usermod", "/*bin/usermod",
+  "/usr/*bin/userdel", "/usr/*bin/groupadd", "/usr/*bin/groupmod", "/usr/bin/gpasswd", "/usr/bin/passwd", "/bin/passwd",
+  "/usr/*bin/chpasswd", "/*bin/chpasswd", "/usr/*bin/newusers", "/usr/*bin/visudo",
+]
+right_tools = ["/usr/bin/chmod", "/bin/chmod", "/usr/*bin/setcap", "/sbin/setcap", "/usr/bin/rsync", "/usr/bin/bsdtar", "/usr/bin/make", "/usr/bin/gmake"]
+# Set machines up, or change accounts when somebody asks them to.
+account_managers = [
+  "/usr/bin/cloud-init", "/usr/bin/ansible*", "/usr/bin/puppet", "/usr/bin/chef-client", "/usr/bin/salt-*", "/usr/*bin/waagent", "/usr/bin/google_guest_agent",
+  "/usr/lib/accounts-daemon", "/usr/lib/accountsservice/*", "/usr/libexec/accounts-daemon", "/usr/lib/snapd/*", "/usr/libexec/snapd/*",
+  "/usr/lib/gnome-initial-setup", "/usr/libexec/gnome-initial-setup", "/usr/lib/cockpit/*", "/usr/libexec/cockpit*",
+]
+program_installers = [
+  "/usr/*bin/update-alternatives", "/usr/*bin/alternatives", "/usr/*bin/dpkg-divert", "/usr/*bin/ldconfig*", "/sbin/ldconfig*", "/usr/bin/dkms",
+  "/usr/bin/fwupdmgr", "/usr/libexec/fwupd/*", "/usr/lib/fwupd/*", "/usr/bin/busybox", "/bin/busybox",
+]
+# Make, check, grow and boot from file systems, or lend disks to machines.
+disk_tools = [
+  "/usr/*bin/fsck*", "/*bin/fsck*", "/usr/*bin/mkfs*", "/*bin/mkfs*", "/usr/*bin/mke2fs", "/*bin/mke2fs", "/usr/*bin/e2*", "/*bin/e2*", "/usr/*bin/tune2fs", "/*bin/tune2fs",
+  "/usr/*bin/resize2fs", "/*bin/resize2fs", "/usr/*bin/debugfs", "/*bin/debugfs", "/usr/*bin/xfs_*", "/*bin/xfs_*", "/usr/*bin/btrfs*", "/*bin/btrfs*", "/usr/*bin/bcachefs",
+  "/usr/*bin/dosfs*", "/usr/*bin/fatlabel", "/usr/*bin/mkswap", "/*bin/mkswap", "/usr/*bin/swapon", "/*bin/swapon", "/usr/*bin/swaplabel", "/usr/*bin/ntfs*", "/usr/*bin/exfat*", "/usr/*bin/f2fs*",
+  "/usr/*bin/parted", "/*bin/parted", "/usr/*bin/partprobe", "/*bin/partprobe", "/usr/*bin/partx", "/usr/*bin/*fdisk", "/*bin/*fdisk", "/usr/*bin/*gdisk", "/*bin/*gdisk", "/usr/*bin/growpart",
+  "/usr/*bin/blkid", "/*bin/blkid", "/usr/*bin/blockdev", "/*bin/blockdev", "/usr/*bin/blktrace", "/usr/*bin/fstrim", "/usr/*bin/lvm*", "/*bin/lvm*", "/usr/*bin/dmsetup", "/*bin/dmsetup", "/usr/*bin/dmeventd", "/usr/*bin/cryptsetup",
+  "/*bin/cryptsetup", "/usr/*bin/mdadm", "/*bin/mdadm", "/usr/*bin/mdmon", "/usr/*bin/multipath*", "/usr/*bin/z*", "/*bin/z*", "/usr/*bin/losetup", "/usr/*bin/hdparm", "/usr/*bin/smartctl",
+  "/usr/*bin/smartd", "/usr/*bin/nvme", "/usr/*bin/sg_*", "/usr/*bin/grub*", "/usr/lib/grub/*", "/usr/bin/limine*", "/usr/*bin/extlinux", "/usr/*bin/syslinux", "/usr/*bin/lilo",
+  "/usr/lib/systemd/*", "/lib/systemd/*", "/usr/bin/systemd-*", "/usr/bin/bootctl", "/usr/bin/udevadm", "/bin/udevadm", "/usr/lib/udisks2/*", "/usr/libexec/udisks2/*", "/usr/*bin/gpartedbin",
+  "/usr/lib/kf*/kpmcore*", "/usr/lib/kpmcore*", "/usr/lib/*/libexec/kpmcore*", "/usr/bin/gnome-disk*", "/usr/bin/qemu-*", "/usr/libexec/qemu-kvm", "/usr/lib/qemu/*", "/usr/bin/cloud-hypervisor",
+  "/usr/*bin/drbd*", "/usr/bin/ceph-*", "/usr/*bin/tgtd", "/usr/*bin/dockerd", "/usr/bin/containerd", "/usr/libexec/fwupd/*", "/usr/lib/fwupd/*", "/usr/bin/fwupd*", "/usr/bin/partclone*",
+  "/usr/bin/clonezilla", "/usr/bin/testdisk", "/usr/bin/photorec", "/usr/bin/ddrescue", "/usr/bin/mount", "/bin/mount", "/usr/*bin/mount.*", "/*bin/mount.*",
+]
+# Unpack or build whole systems: their files are not this machine's.
+image_tools = [
+  "/usr/bin/dockerd", "/usr/bin/containerd", "/usr/bin/ctr", "/usr/bin/buildkitd", "/usr/bin/podman", "/usr/bin/buildah", "/usr/bin/skopeo", "/usr/bin/crio",
+  "/usr/bin/lxc*", "/usr/bin/lxd", "/usr/bin/incusd", "/usr/bin/systemd-nspawn", "/usr/bin/machinectl", "/usr/lib/systemd/*", "/usr/bin/k3s", "/usr/local/bin/k3s",
+  "/usr/bin/flatpak", "/usr/lib/flatpak-system-helper", "/usr/libexec/flatpak-system-helper", "/usr/bin/btrfs", "/usr/bin/zfs",
+]
+# Check passwords, or let people in; PAM reads the hashes inside them.
+login_programs = [
+  "/usr/*bin/sshd", "/usr/lib/ssh/*", "/usr/lib/openssh/*", "/usr/libexec/openssh/*", "/usr/bin/ssh-keygen", "/usr/bin/ssh-keyscan",
+  "/usr/bin/login", "/bin/login", "/usr/*bin/sulogin", "/usr/*bin/agetty", "/usr/*bin/sudo", "/usr/bin/sudo-rs", "/usr/bin/su", "/bin/su", "/usr/*bin/runuser",
+  "/usr/bin/doas", "/usr/bin/pkexec", "/usr/bin/run0", "/usr/lib/polkit-1/*", "/usr/libexec/polkit-agent-helper-1", "/usr/*bin/unix_chkpwd",
+  "/usr/*bin/unix_update", "/usr/bin/chage", "/usr/bin/expiry", "/usr/bin/chsh", "/usr/bin/chfn", "/usr/*bin/groupdel", "/usr/*bin/groupmems", "/usr/*bin/vipw",
+  "/usr/*bin/vigr", "/usr/*bin/pwck", "/usr/*bin/grpck", "/usr/*bin/pwconv", "/usr/*bin/pwunconv", "/usr/*bin/grpconv", "/usr/*bin/grpunconv",
+  "/usr/*bin/shadowconfig", "/usr/bin/systemd-sysusers", "/bin/systemd-sysusers", "/usr/lib/accounts-daemon", "/usr/lib/accountsservice/*", "/usr/libexec/accounts-daemon",
+  "/usr/lib/gdm*", "/usr/libexec/gdm*", "/usr/lib/sddm/*", "/usr/libexec/sddm*", "/usr/*bin/sddm*", "/usr/*bin/lightdm*", "/usr/*bin/greetd", "/usr/*bin/lxdm*",
+  "/usr/*bin/ly", "/usr/lib/kscreenlocker_greet", "/usr/lib*/libexec/kscreenlocker_greet", "/usr/bin/swaylock", "/usr/bin/hyprlock",
+  "/usr/*bin/cron", "/usr/*bin/crond", "/usr/*bin/atd", "/usr/*bin/cupsd", "/usr/*bin/saslauthd", "/usr/lib/dovecot/*", "/usr/libexec/dovecot/*",
+  "/usr/*bin/vsftpd", "/usr/*bin/proftpd", "/usr/*bin/pure-ftpd*", "/usr/*bin/smbd", "/usr/lib/cockpit/*", "/usr/libexec/cockpit*", "/usr/*bin/xrdp*",
+  # Perl reads the hashes for every getpwnam() of root.
+  "/usr/bin/pg_*cluster*", "/usr/*bin/dropbear", "/usr/*bin/nscd", "/usr/*bin/nsncd", "/usr/*bin/freeradius", "/usr/*bin/radiusd", "/usr/lib/unix_chkpwd", "/usr/*bin/debsecan",
+  "/usr/bin/vigil", "/usr/local/bin/vigil",
+]
+# Put certificates and host names in place for a living.
+trust_tools = [
+  "/usr/*bin/update-ca-certificates", "/usr/bin/update-ca-trust", "/usr/bin/trust", "/usr/bin/mkcert", "/usr/*bin/NetworkManager", "/usr/bin/hostnamectl",
+  "/usr/bin/nmcli", "/usr/bin/dockerd", "/usr/bin/podman", "/usr/bin/tailscaled", "/usr/*bin/tailscaled",
+]
+# Starts the program named after it: the kernel sees only the loader.
+# Unpack native libraries into a temporary directory and load them there, or
+# build them there; the loader itself is `ldd` in initramfs tools.
+library_unpackers = [
+  "/usr/bin/java", "/usr/lib/jvm/*/bin/*", "/usr/lib/jvm/*/jre/bin/*", "/usr/bin/python*", "/usr/bin/node", "/usr/bin/nodejs", "/usr/bin/bun", "/usr/bin/deno",
+  "/usr/bin/ruby*", "/usr/bin/perl*", "/usr/bin/dotnet", "/usr/lib/dotnet/dotnet", "/usr/share/dotnet/dotnet", "/usr/bin/pwsh", "/usr/bin/R", "/usr/lib/R/bin/exec/R",
+  "/usr/bin/rustc", "/usr/bin/ldconfig", "/usr/sbin/ldconfig", "/usr/lib/ld-*", "/usr/lib64/ld-*", "/lib/ld-*", "/lib64/ld-*", "/usr/lib/*/ld-*", "/lib/*/ld-*",
+]
+loaders = ["/usr/lib/ld-*", "/usr/lib64/ld-*", "/lib/ld-*", "/lib64/ld-*", "/usr/lib/*/ld-*", "/lib/*/ld-*", "/usr/bin/ld.so"]
+download_tools = ["/usr/bin/curl", "/usr/bin/wget", "/usr/bin/wget2", "/usr/bin/aria2c", "/usr/bin/lwp-*", "/usr/bin/http"]
+# Ask many machines for a living.
+network_watchers = [
+  "/usr/bin/prometheus*", "/usr/local/bin/prometheus*", "/usr/*bin/zabbix_*", "/usr/*bin/nagios", "/usr/*bin/icinga2", "/usr/lib/*/icinga2/*", "/usr/bin/telegraf",
+  "/usr/*bin/haproxy", "/usr/bin/envoy", "/usr/local/bin/envoy", "/usr/bin/traefik", "/usr/bin/kube-*", "/usr/local/bin/kube-*", "/usr/bin/kubelet", "/usr/bin/smokeping",
+  "/usr/bin/fping", "/usr/*bin/arp-scan", "/usr/bin/zmap", "/usr/bin/nmap*", "/usr/bin/masscan", "/usr/bin/checkmk*", "/usr/*bin/vector",
+]
+cron_tools = ["/usr/bin/crontab", "/bin/crontab", "/usr/bin/at", "/usr/bin/batch"]
+module_loaders = ["/usr/*bin/insmod", "/*bin/insmod", "/usr/*bin/modprobe", "/*bin/modprobe", "/usr/bin/kmod", "/bin/kmod"]
+chmods = ["/usr/bin/chmod", "/bin/chmod"]
+# File name endings of well-known miners (`exe endswith`).
+miner_names = [
+  "/xmrig", "/xmr-stak", "/xmr-stak-rx", "/minerd", "/cpuminer", "/cpuminer-multi", "/t-rex", "/nbminer", "/lolminer",
+  "/ethminer", "/gminer", "/teamredminer", "/phoenixminer",
+]
+nsenters = ["/usr/bin/nsenter", "/bin/nsenter", "/usr/sbin/nsenter"]
+file_wipers = [
+  "/usr/bin/rm", "/bin/rm", "/usr/bin/shred", "/bin/shred", "/usr/bin/truncate", "/bin/truncate", "/usr/bin/unlink",
+  "/bin/unlink", "/usr/bin/wipe", "/usr/bin/srm",
+]
+linkers = ["/usr/bin/ln", "/bin/ln"]
+firewall_tools = ["/usr/*bin/iptables*", "/*bin/iptables*", "/usr/*bin/ip6tables*", "/*bin/ip6tables*", "/usr/*bin/xtables-*-multi", "/*bin/xtables-*-multi"]
+nft_tools = ["/usr/*bin/nft", "/*bin/nft"]
+systemctls = ["/usr/bin/systemctl", "/bin/systemctl"]
+setenforces = ["/usr/*bin/setenforce", "/*bin/setenforce"]
+auditctls = ["/usr/*bin/auditctl", "/*bin/auditctl"]
+ufws = ["/usr/*bin/ufw", "/*bin/ufw"]
+
+# Owners of sensitive files (phase 1F, watch.toml classes). Trusted paths
+# only: a program from a private mount namespace is never an owner.
+browsers = [
+  "/usr/lib/firefox/firefox", "/usr/lib64/firefox/firefox", "/usr/lib/firefox-esr/firefox-esr", "/opt/firefox/firefox",
+  "/usr/lib/firefox-developer-edition/firefox", "/usr/lib/firefox-nightly/firefox", "/opt/firefox-*/firefox",
+  "/opt/zen-browser-bin/zen-bin", "/opt/zen-browser-bin/zen", "/opt/zen/zen-bin", "/usr/lib/zen-browser/zen-bin",
+  "/usr/lib/floorp/floorp", "/opt/floorp/floorp", "/opt/helium-browser-bin/helium",
+  "/usr/lib/librewolf/librewolf", "/usr/lib/waterfox/waterfox", "/opt/google/chrome/chrome", "/opt/google/chrome-*/chrome",
+  "/usr/lib/chromium/chromium", "/usr/lib/chromium-browser/chromium-browser", "/usr/lib64/chromium-browser/chromium-browser",
+  "/opt/brave.com/brave/brave", "/opt/brave-bin/brave", "/opt/vivaldi/vivaldi-bin", "/opt/microsoft/msedge/msedge",
+  "/usr/lib/x86_64-linux-gnu/opera/opera", "/usr/lib/opera/opera",
+]
+# Backup and antivirus tools read everything in a home.
+backup_tools = [
+  "/usr/bin/restic", "/usr/bin/borg", "/usr/bin/duplicity", "/usr/bin/deja-dup", "/usr/bin/kopia", "/usr/bin/timeshift",
+  "/usr/bin/rsnapshot", "/usr/bin/clamscan", "/usr/bin/clamdscan", "/usr/sbin/clamd", "/usr/bin/clamd",
+  # Vigil's own file scan and check-up.
+  "/usr/local/bin/vigil", "/usr/bin/vigil",
+]
+# Phase 1E: names. Suffixes start with a dot so "myngrok.io" is not "ngrok.io".
+tunnel_suffixes = [
+  ".ngrok.io", ".ngrok-free.app", ".ngrok.app", ".ngrok.dev", ".ngrok-agent.com", ".trycloudflare.com",
+  ".argotunnel.com", ".localhost.run", ".lhr.life", ".serveo.net", ".loca.lt", ".bore.pub", ".pinggy.link",
+  ".pinggy.io", ".playit.gg", ".tunnelmole.net",
+]
+finds = ["/usr/bin/find", "/bin/find"]
+getcaps = ["/usr/*bin/getcap", "/*bin/getcap"]
+sudos = ["/usr/bin/sudo", "/usr/bin/sudo-rs"]
+sshs = ["/usr/bin/ssh", "/bin/ssh"]
+tunnel_programs = ["/chisel", "/frpc", "/ngrok", "/cloudflared", "/bore", "/rathole", "/ligolo", "/ligolo-agent", "/gost", "/revsocks"]
+tunnel_keepers = ["/usr/bin/autossh", "/usr/lib/autossh/autossh"]
+tunnel_tools = ["/usr/bin/cloudflared", "/usr/local/bin/cloudflared", "/usr/bin/ngrok", "/usr/local/bin/ngrok", "/opt/ngrok/ngrok"]
+# File drops, paste sites and chat-bot APIs that infostealers send to.
+exfil_hosts = [
+  "api.telegram.org", "transfer.sh", "file.io", "gofile.io", "catbox.moe", "tmpfiles.org", "pastebin.com", "paste.ee",
+  "hastebin.com", "0x0.st", "bashupload.com", "temp.sh", "oshi.at", "pixeldrain.com", "anonfiles.com",
+]
+exfil_suffixes = [".gofile.io", ".catbox.moe", ".file.io", ".transfer.sh", ".pixeldrain.com", ".anonfiles.com"]
+chat_apps = ["/usr/bin/telegram-desktop", "/opt/telegram/Telegram", "/usr/lib/telegram-desktop/telegram-desktop", "/usr/bin/discord", "/opt/discord/Discord"]
+mining_pool_hosts = [
+  "supportxmr.com", "moneroocean.stream", "nanopool.org", "2miners.com", "hashvault.pro", "minexmr.com", "f2pool.com",
+  "viabtc.com", "herominers.com", "unmineable.com", "nicehash.com", "c3pool.com", "kryptex.network", "ethermine.org",
+  "flypool.org", "xmrpool.eu", "monerohash.com", "xmrfast.com",
+]
+mining_pool_suffixes = [
+  ".supportxmr.com", ".moneroocean.stream", ".nanopool.org", ".2miners.com", ".hashvault.pro", ".minexmr.com",
+  ".f2pool.com", ".viabtc.com", ".herominers.com", ".unmineable.com", ".nicehash.com", ".c3pool.com",
+  ".kryptex.network", ".ethermine.org", ".flypool.org", ".xmrpool.eu", ".monerohash.com", ".xmrfast.com",
+]
+# Programs that resolve names for others.
+# Services asked with long hashes or ids in the name. Nobody else can read
+# what is asked beneath these domains; .arpa and the names of a local network
+# lead nowhere outside.
+dns_data_services = [
+  ".arpa", ".local", ".internal", ".lan", ".home", ".corp", ".localdomain", ".cluster.local",
+  ".spamhaus.org", ".spamhaus.net", ".dq.spamhaus.net", ".surbl.org", ".uribl.com", ".msbl.org", ".rspamd.com",
+  ".cymru.com", ".sophosxl.net", ".mcafee.com", ".e5.sk", ".trendmicro.com", ".avast.com", ".avg.com",
+  ".metric.gstatic.com", ".akadns.net", ".akamaiedge.net", ".cloudfront.net",
+]
+dns_resolvers = [
+  "/usr/lib/systemd/systemd-resolved", "/lib/systemd/systemd-resolved", "/usr/sbin/dnsmasq", "/usr/sbin/unbound",
+  "/usr/sbin/named", "/usr/sbin/pdns_recursor", "/usr/sbin/nscd", "/usr/bin/dockerd", "/usr/sbin/avahi-daemon",
+  "/usr/bin/dnscrypt-proxy", "/usr/bin/stubby",
+]
+# Programs that open many connections by design.
+bulk_connectors = [
+  "/usr/bin/transmission-*", "/usr/bin/qbittorrent", "/usr/bin/qbittorrent-nox", "/usr/bin/deluged", "/usr/bin/ktorrent",
+  "/usr/bin/aria2c", "/usr/bin/nmap", "/usr/bin/masscan",
+]
+# General copy and sync tools: backups use them, and so do stealers
+# (rclone is the usual exfiltration tool). Quiet in system services,
+# reported (not frozen) elsewhere.
+sync_tools = ["/usr/bin/rsync", "/usr/bin/rclone", "/usr/bin/syncthing", "/usr/bin/unison"]
+ssh_tools = [
+  "/usr/bin/ssh", "/usr/bin/ssh-add", "/usr/bin/ssh-agent", "/usr/bin/ssh-keygen",
+  "/usr/lib/ssh/*", "/usr/lib/openssh/*", "/usr/libexec/openssh/*", "/usr/bin/gnome-keyring-daemon",
+  "/usr/lib/gcr-ssh-agent", "/usr/libexec/gcr-ssh-agent", "/usr/bin/gpg-agent", "/usr/bin/keepassxc",
+]
+keyring_tools = [
+  "/usr/bin/gnome-keyring-daemon", "/usr/bin/kwalletd5", "/usr/bin/kwalletd6", "/usr/bin/ksecretd", "/usr/bin/gpg-agent",
+  "/usr/bin/gpg", "/usr/bin/gpg2", "/usr/bin/pass", "/usr/bin/gopass", "/usr/bin/qtpass",
+]
+wallet_tools = [
+  "/usr/bin/electrum", "/usr/bin/electrum-ltc", "/opt/exodus/Exodus", "/usr/lib/exodus/Exodus", "/usr/bin/bitcoin-qt",
+  "/usr/bin/bitcoind", "/usr/bin/litecoin-qt", "/usr/bin/geth",
+]
+cloud_tools = [
+  "/usr/bin/aws", "/usr/local/bin/aws", "/usr/bin/gcloud", "/usr/lib/google-cloud-sdk/bin/*", "/usr/bin/az",
+  "/usr/bin/kubectl", "/usr/local/bin/kubectl", "/usr/bin/helm", "/usr/bin/k9s", "/usr/bin/terraform", "/usr/bin/docker",
+  "/usr/bin/podman", "/usr/bin/git", "/usr/lib/git-core/*", "/usr/libexec/git-core/*", "/usr/bin/gh",
+  "/usr/lib/node_modules/npm/bin/*", "/usr/bin/pip*", "/usr/bin/twine", "/usr/bin/cargo",
+  "/usr/bin/rclone",
+]
+
+# They write the colours of the wallpaper into the settings of shells and
+# window managers, at every start of the session.
+colour_tools = ["/usr/bin/matugen", "/usr/bin/wallust", "/usr/bin/hellwal"]
+
+# Programs that manage start files (phase 3A): service and account managers,
+# session settings, configuration management and editors.
+start_managers = [
+  "/usr/lib/systemd/*", "/lib/systemd/*", "/usr/bin/systemctl", "/bin/systemctl", "/usr/bin/crontab", "/bin/crontab",
+  "/usr/*bin/useradd", "/usr/*bin/usermod", "/usr/*bin/adduser", "/usr/*bin/visudo", "/usr/bin/ssh-copy-id", "/usr/*bin/update-rc.d",
+  "/usr/*bin/pam-auth-update", "/usr/bin/authselect", "/usr/bin/snap", "/usr/lib/snapd/*", "/usr/libexec/snapd/*",
+  "/usr/bin/cloud-init", "/usr/lib/cloud-init/*", "/usr/bin/ansible*", "/usr/bin/puppet", "/usr/bin/chef-client", "/usr/bin/salt-*",
+  "/usr/libexec/netplan/*", "/usr/lib/netplan/*", "/usr/*bin/netplan", "/usr/bin/gnome-control-center", "/usr/bin/gnome-tweaks", "/usr/bin/gnome-session*", "/usr/libexec/gnome-session*",
+  "/usr/bin/systemsettings*", "/usr/bin/plasma*", "/usr/bin/kded*", "/usr/lib/kf*/*", "/usr/libexec/kf*/*", "/usr/bin/xfce4-session*",
+]
+# Set the programs the kernel starts (core dumps, module loading, binfmt).
+kernel_helper_owners = [
+  "/usr/lib/systemd/*", "/lib/systemd/*", "/usr/*bin/sysctl", "/sbin/sysctl", "/usr/share/apport/*", "/usr/*bin/abrt*", "/usr/libexec/abrt*",
+  "/usr/*bin/kdumpctl", "/usr/bin/dockerd", "/usr/bin/containerd", "/usr/*bin/update-binfmts",
+]
+vigil_programs = ["/usr/local/bin/vigil*", "/usr/bin/vigil*"]
+editors = [
+  "/usr/bin/vi", "/usr/bin/vim*", "/usr/bin/nvim", "/usr/bin/nano", "/usr/bin/emacs*", "/usr/bin/micro", "/usr/bin/helix", "/usr/lib/helix/hx",
+  "/usr/bin/kate", "/usr/bin/kwrite", "/usr/bin/gedit", "/usr/bin/gnome-text-editor", "/usr/bin/mousepad", "/usr/bin/zeditor",
+  "/usr/lib/zed/zed-editor", "/usr/share/code/code", "/opt/visual-studio-code/code", "/usr/lib/code/code", "/usr/lib/electron*/electron",
+]
+# What people type to change such a file themselves.
+hand_tools = [
+  "/usr/bin/cp", "/bin/cp", "/usr/bin/mv", "/bin/mv", "/usr/bin/ln", "/bin/ln", "/usr/bin/tee", "/bin/tee", "/usr/bin/install", "/usr/bin/sed",
+  "/bin/sed", "/usr/bin/mkdir", "/bin/mkdir", "/usr/bin/touch", "/bin/touch", "/usr/bin/dd", "/bin/dd", "/usr/bin/coreutils", "/usr/bin/git",
+  "/usr/lib/git-core/*", "/usr/libexec/git-core/*", "/usr/bin/stow", "/usr/bin/chezmoi", "/usr/bin/yadm", "/usr/bin/tar",
+]
+# Windows people look at their files with: they open files to show their type.
+file_windows = [
+  "/usr/bin/nautilus", "/usr/bin/dolphin", "/usr/bin/thunar", "/usr/bin/Thunar", "/usr/bin/nemo", "/usr/bin/pcmanfm*", "/usr/bin/caja",
+  "/usr/lib/xdg-desktop-portal-*", "/usr/libexec/xdg-desktop-portal-*",
+]
+# Programs that move, sync, pack or convert people's files for a living.
+file_managers = [
+  "/usr/bin/mv", "/bin/mv", "/usr/bin/coreutils", "/usr/bin/nautilus", "/usr/bin/dolphin", "/usr/bin/thunar", "/usr/bin/Thunar", "/usr/bin/nemo",
+  "/usr/bin/pcmanfm*", "/usr/bin/caja", "/usr/bin/mc", "/usr/bin/ranger", "/usr/bin/yazi", "/usr/bin/lf", "/usr/bin/nnn", "/usr/lib/kf*/kioworker",
+  "/usr/lib/kf*/kioslave*", "/usr/libexec/gvfsd*", "/usr/lib/gvfsd*", "/usr/bin/nextcloud", "/usr/bin/owncloud", "/usr/bin/dropbox",
+  "/opt/dropbox/dropbox", "/usr/bin/insync", "/usr/bin/megasync", "/usr/bin/onedrive", "/usr/bin/git", "/usr/lib/git-core/*", "/usr/libexec/git-core/*",
+  "/usr/bin/digikam", "/usr/bin/darktable*", "/usr/bin/shotwell", "/usr/bin/exiftool", "/usr/bin/calibre*", "/usr/bin/fdupes", "/usr/bin/jdupes",
+  "/usr/bin/bleachbit", "/usr/bin/borg", "/usr/bin/btrfs", "/usr/bin/duperemove", "/usr/bin/git-lfs",
+]
+# Move files for other programs or machines: freezing one hangs its mount or
+# every client, and the one to blame is elsewhere.
+file_services = [
+  "/usr/*bin/smbd", "/usr/lib/ssh/sftp-server", "/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/lib/ssh/sshd-session",
+  "/usr/lib/openssh/sshd-session", "/usr/libexec/openssh/sshd-session", "/usr/lib/xdg-document-portal", "/usr/libexec/xdg-document-portal",
+  "/usr/bin/mergerfs", "/usr/bin/bindfs", "/usr/bin/gocryptfs", "/usr/bin/encfs", "/usr/bin/cryfs", "/usr/bin/sshfs", "/usr/bin/vsftpd", "/usr/*bin/proftpd",
+  "/usr/lib/virtiofsd", "/usr/libexec/virtiofsd",
+]
+# Build packages from recipes strangers wrote (AUR, source packages).
+package_builders = ["/usr/bin/makepkg", "/usr/bin/rpmbuild", "/usr/bin/dpkg-buildpackage", "/usr/bin/debuild"]
+# Read the keyboard for a living: the session's own programs, X, key
+# remappers, screen readers.
+keyboard_readers = [
+  "/usr/lib/systemd/*", "/lib/systemd/*", "/usr/bin/udevadm", "/bin/udevadm", "/usr/lib/Xorg", "/usr/lib/xorg/Xorg", "/usr/libexec/Xorg", "/usr/bin/Xorg",
+  "/usr/bin/seatd", "/usr/bin/Hyprland", "/usr/bin/hyprland", "/usr/bin/sway", "/usr/bin/niri", "/usr/bin/river", "/usr/bin/labwc", "/usr/bin/weston", "/usr/bin/cage",
+  "/usr/bin/gnome-shell", "/usr/bin/kwin_*", "/usr/bin/cosmic-comp", "/usr/bin/plymouthd", "/usr/sbin/plymouthd", "/usr/bin/kmscon", "/usr/lib/kmscon/*",
+  "/usr/*bin/keyd", "/usr/bin/kanata", "/usr/bin/kmonad", "/usr/bin/xremap", "/usr/bin/evremap", "/usr/bin/input-remapper-*", "/usr/bin/interception",
+  "/usr/bin/intercept", "/usr/bin/udevmon", "/usr/bin/espanso", "/usr/bin/touchegg", "/usr/bin/brltty", "/usr/*bin/acpid", "/usr/*bin/thd", "/usr/bin/evtest",
+  "/usr/lib/libinput/*", "/usr/libexec/libinput/*", "/usr/bin/libinput", "/usr/lib/upowerd", "/usr/libexec/upowerd", "/usr/bin/swayosd-libinput-backend",
+  "/usr/bin/showmethekey-cli", "/usr/*bin/spice-vdagentd", "/usr/bin/qemu-system-*",
+]
+camera_users = [
+  "/usr/lib/systemd/*", "/lib/systemd/*", "/usr/bin/udevadm", "/bin/udevadm", "/usr/bin/pipewire*", "/usr/bin/wireplumber", "/usr/bin/obs", "/usr/bin/cheese",
+  "/usr/bin/snapshot", "/usr/bin/kamoso", "/usr/bin/guvcview", "/usr/bin/webcamoid", "/usr/bin/v4l2-ctl", "/usr/bin/cameractrls*", "/usr/bin/vlc", "/usr/bin/mpv",
+  "/usr/bin/ffmpeg", "/usr/bin/ffplay", "/opt/zoom/*", "/usr/bin/skypeforlinux", "/usr/share/teams*/*", "/opt/teams-for-linux/*", "/opt/discord/Discord",
+  "/usr/share/discord/Discord", "/usr/lib/slack/slack", "/usr/lib/electron*/electron", "/usr/bin/telegram-desktop", "/opt/Signal/signal-desktop",
+  "/usr/lib/signal-desktop/signal-desktop", "/usr/bin/zbarcam", "/usr/bin/motion", "/usr/bin/qemu-system-*",
+]
+packers = ["/usr/bin/7z*", "/usr/lib/7zip/7z*", "/usr/lib/p7zip/7z*", "/usr/bin/tar", "/bin/tar", "/usr/bin/zip", "/usr/bin/gzip", "/bin/gzip", "/usr/bin/xz", "/usr/bin/zstd", "/usr/bin/rar", "/usr/bin/magick", "/usr/bin/mogrify"]
+module_dirs = ["/usr/lib/modules", "/lib/modules"]
+# Read a module themselves and hand the kernel the bytes (compressed modules).
+memory_module_loaders = ["/usr/bin/kmod", "/bin/kmod", "/usr/*bin/modprobe", "/*bin/modprobe", "/usr/lib/systemd/*", "/lib/systemd/*", "/usr/bin/udevadm", "/bin/udevadm"]
+# Programs that hold passwords, keys or sessions in memory (3C), besides
+# browsers and keyring tools.
+secret_holders = [
+  "/usr/bin/ssh-agent", "/usr/lib/ssh/*", "/usr/lib/openssh/*", "/usr/libexec/openssh/*", "/usr/*bin/sshd", "/usr/lib/gcr-ssh-agent",
+  "/usr/libexec/gcr-ssh-agent", "/usr/bin/keepassxc", "/opt/1Password/*", "/opt/Bitwarden/*", "/usr/lib/bitwarden/*", "/usr/bin/sudo", "/usr/bin/su",
+  "/usr/bin/login", "/usr/bin/pkexec", "/usr/lib/polkit-1/polkit*", "/usr/lib/gdm*", "/usr/libexec/gdm*", "/usr/bin/sddm*", "/usr/bin/signal-desktop",
+  "/opt/Signal/signal-desktop", "/usr/lib/systemd/systemd-logind", "/lib/systemd/systemd-logind",
+]
+debuggers = [
+  "/usr/bin/gdb*", "/usr/bin/lldb*", "/usr/lib/llvm*/bin/lldb*", "/usr/bin/strace*", "/usr/bin/ltrace", "/usr/bin/rr", "/usr/bin/perf*", "/usr/bin/bpftrace",
+  "/usr/bin/eu-stack", "/usr/bin/heaptrack*", "/usr/bin/py-spy",
+]
+# Read a program that crashed, or save and restore whole programs.
+crash_handlers = [
+  "/usr/lib/systemd/systemd-coredump", "/lib/systemd/systemd-coredump", "/usr/lib/drkonqi*", "/usr/libexec/drkonqi*", "/usr/share/apport/*",
+  "/usr/libexec/abrt*", "/usr/*bin/criu",
+]
+
+[macros]
+# A shell on a connection, or a script that runs what it reads.
+runs_what_it_reads = '''script matches "\b(ba|da|z|k|a|fi)?sh\s+(-\w*i|[^;|]*(0>&|<&|/dev/fd/))|\bxargs\b|\|\s*(\S*/)?(ba|da|z|k|a|fi)?sh\b|\bwhile\s+(\S*=\S*\s+)?read\b|\beval\b|(^|[\s;&|(])(\.|source)\s+/(dev/fd|proc)/"'''
+# Below a server: a tier 1 server anywhere above (they never start anything),
+# a tier 2 server within three hops, or a server's system unit. Language
+# runtimes (node, java) do not count here: in CI and app services they run
+# admin work all day.
+server_near = 'ancestors.exe ~ @tier1_servers or ancestors(3).exe ~ @tier2_servers or unit ~ @server_units'
+# Tier 2 for app_server_spawns_shell (notify): runtimes count on servers.
+tier2_near = 'ancestors(3).exe ~ @tier2_servers or (profile == "server" and ancestors(3).exe ~ @runtime_servers)'
+system_program = 'trusted_exe under ["/usr", "/bin", "/sbin", "/lib", "/lib64"] and not trusted_exe under "/usr/local"'
+# Exemption prefixes are names anyone can create in /tmp: Go's build
+# directory needs the go tool above it; the others hold only for a desktop
+# user's own programs.
+temp_exempt = '''
+   (trusted_exe startswith "/tmp/go-build" and ancestors(4).trusted_exe ~ @go_tools)
+or (trusted_exe startswith @rust_temp_prefixes and ancestors(4).trusted_exe ~ @rust_tools)
+or (profile == "desktop" and not service and trusted_exe startswith @temp_exempt_prefixes)
+'''
+# A build in a service (CI). The names are anybody's to use, so this is told,
+# only not stopped; a web server or database near it is stopped all the same.
+build_in_temp = '''
+trusted_exe startswith @build_temp_prefixes
+and (ancestors(6).trusted_exe ~ @interpreters or ancestors(6).trusted_exe endswith ["/node", "/python", "/python3"])
+'''
+# An interactive session. A service can start tmux or its own sshd, but those
+# stay in the service's cgroup.
+below_session = 'ancestors.trusted_exe ~ @terminals and not service'
+# Typed in a terminal. An interpreter or an installer started there does not
+# count: that is how a malicious package acts.
+by_hand = '$below_session and (shell or trusted_exe ~ @hand_tools)'
+# The shell a person types into, right below the terminal: `cp -r docs copy
+# && rm -r docs` counts for it. A program could start a terminal to look like
+# this, so it is never a reason to stay silent, only not to freeze.
+typed_shell = 'shell.bare and not service and ancestors(1).trusted_exe ~ @terminals'
+# Moving, syncing, packing and converting files is what these are for.
+bulk_file_work = '''
+   trusted_exe ~ @file_managers or trusted_exe ~ @sync_tools or trusted_exe ~ @backup_tools or trusted_exe ~ @package_managers
+or ($below_session and trusted_exe ~ @packers)
+'''
+# A script or build step that came with a package being installed, not the
+# installer itself: npm, pnpm, yarn, bun, pip, uv, pipx, poetry, gem,
+# composer, build.rs of a Rust crate, an AUR recipe. The patterns start at the
+# beginning: what follows in `sh -c "npm ci && node deploy.js"` did not come
+# with a package. The command line is only a reason to look closer, never to
+# look away.
+package_script = '''
+   ancestors.cmdline matches "^((\S*/)?(node|nodejs|python[0-9.]*|ruby[0-9.]*|php[0-9.]*|bash|sh)\s+(--\S+\s+|-[EIsuB]+\s+)*)?(\S*/)?(npm|pnpm|yarn|bun)(-cli|-[0-9.]+)?(\.c?js)?\s+(-\S+\s+)*(install|i|ci|add|update|up|upgrade|rebuild|it|install-test)(\s|$)"
+or ancestors.cmdline matches "^((\S*/)?(node|nodejs|python[0-9.]*|ruby[0-9.]*|php[0-9.]*|bash|sh)\s+(--\S+\s+|-[EIsuB]+\s+)*)?(\S*/)?yarn(pkg|-[0-9.]+)?(\.c?js)?\s*$"
+or ancestors.cmdline matches "^((\S*/)?(node|nodejs|python[0-9.]*|ruby[0-9.]*|php[0-9.]*|bash|sh)\s+(--\S+\s+|-[EIsuB]+\s+)*)?(-m\s+|\S*/)?pip[0-9.]*\s+(-\S+\s+)*(install|wheel|download)(\s|$)"
+or ancestors.cmdline matches "^((\S*/)?(node|nodejs|python[0-9.]*|ruby[0-9.]*|php[0-9.]*|bash|sh)\s+(--\S+\s+|-[EIsuB]+\s+)*)?(\S*/)?(uv|pipx|poetry|pdm|gem|bundle|composer(\.phar)?)\s+((pip|tool)\s+)?(install|add|sync|update|upgrade|require)(\s|$)"
+or ancestors.exe ~ @package_builders
+or exe endswith "/build-script-build" or ancestors.exe endswith "/build-script-build"
+'''
+# Start files and logins (watch.toml), changed.
+start_file = 'file.write and file.class in ["user_start", "system_start", "ssh_access", "privileges", "vigil"]'
+# Package managers run scripts of all kinds: anything below one counts.
+start_file_owner = '''
+   trusted_exe ~ @start_managers or trusted_exe ~ @editors or trusted_exe ~ @package_managers or trusted_exe ~ @sync_tools
+or trusted_exe ~ @backup_tools or ancestors.trusted_exe ~ @package_managers
+'''
+
+# ---------------------------------------------------------------------------
+# Phase 1A rules, ported unchanged.
+
+[[rule]]
+id = "server_spawns_shell"
+title = "A server process started a shell"
+title_tr = "Bir sunucu süreci kabuk başlattı"
+on = "exec"
+severity = "critical"
+when = 'shell and ancestors(3).exe ~ @tier1_servers'
+respond = ["freeze", "kill"]
+
+# Tier 2 servers may start shells (PHP exec(), CGI, archive_command): alone
+# this only notifies; with another finding the case becomes critical.
+[[rule]]
+id = "app_server_spawns_shell"
+title = "An application server started a shell"
+title_tr = "Bir uygulama sunucusu kabuk başlattı"
+on = "exec"
+severity = "medium"
+when = 'shell and $tier2_near'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "reverse_shell_args"
+title = "A command line looks like a reverse shell"
+title_tr = "Bir komut satırı reverse shell'e benziyor"
+on = "exec"
+severity = "critical"
+# Only shells give /dev/tcp/ a meaning, as the target of a redirection;
+# `grep /dev/tcp/`, a commit message or a here-document about it is text
+# (`script` leaves such text out). Below a server any mention counts.
+# The long group is "any host but 127.*, localhost and ::1" (the expressions
+# have no look-ahead): health checks and "wait for the port" loops connect to
+# the machine itself. There it takes a shell that runs what arrives.
+when = '''
+   (shell and script matches "([<>]&?\s*|\b\w+=)/dev/(tcp|udp)/([^1l:/]|1[^2]|12[^7]|127[^.]|127[.][^/ ]*[^0-9./ ]|l[^o]|lo[^c]|loc[^a]|loca[^l]|local[^h]|localh[^o]|localho[^s]|localhos[^t]|localhost[^/]|:[^:]|::[^1]|::1[^/])")
+or (shell and script matches "/dev/(tcp|udp)/([^1l:/]|1[^2]|12[^7]|127[^.]|127[.][^/ ]*[^0-9./ ]|l[^o]|lo[^c]|loc[^a]|loca[^l]|local[^h]|localh[^o]|localho[^s]|localhos[^t]|localhost[^/]|:[^:]|::[^1]|::1[^/])[^/ ]*/?[0-9$]" and script matches "[<>]&?\s*[$]")
+or (shell and script contains "/dev/" and script matches "/dev/(tcp|udp)/" and $runs_what_it_reads)
+or (shell and $server_near and cmdline contains "/dev/" and cmdline matches "/dev/(tcp|udp)/")
+or (shell and service and cmdline contains "/dev/" and cmdline matches "/dev/(tcp|udp)/([^1l:/]|1[^2]|12[^7]|127[^.]|127[.][^/ ]*[^0-9./ ]|l[^o]|lo[^c]|loc[^a]|loca[^l]|local[^h]|localh[^o]|localho[^s]|localhos[^t]|localhost[^/]|:[^:]|::[^1]|::1[^/])")
+or (program ~ @netcats and argv matches "^-([^-].*)?[ec]$")
+or (program ~ @socats and argv icontains ["exec:", "system:"])
+or (program ~ @interpreters and cmdline contains "socket" and cmdline contains "connect"
+    and cmdline contains ["dup2", "pty", "/bin/sh", "/bin/bash", "subprocess", "exec"])
+'''
+respond = ["freeze", "kill"]
+
+# Whoever is at the other end of the connection types the commands. This does
+# not look at how it was set up: a compiled program does it as well as a
+# script. sshd, containers and terminals give a shell a terminal or a pipe.
+[[rule]]
+id = "network_shell"
+title = "A shell takes its commands from a network connection"
+title_tr = "Bir kabuk komutlarını bir ağ bağlantısından alıyor"
+on = "exec"
+severity = "critical"
+when = '''
+stdin in ["net", "loopback"]
+and (shell.bare or (program ~ @interpreters and (argc == 1 or (argc == 2 and argv == "-i"))))
+'''
+respond = ["freeze", "kill"]
+
+# `sh -i` on a pipe: something else carries the commands, for example through
+# TLS. `docker exec -i ... bash -i` looks the same.
+[[rule]]
+id = "piped_interactive_shell"
+title = "A service holds an interactive shell without a terminal"
+title_tr = "Bir servis terminalsiz etkileşimli bir kabuk tutuyor"
+on = "exec"
+severity = "medium"
+when = 'shell.bare and service and stdin in ["pipe", "local"] and argv matches "^(-i|-il|-li|--interactive)$"'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "exec_from_tmp_by_service"
+title = "A service ran a program from a temporary directory"
+title_tr = "Bir servis geçici dizinden program çalıştırdı"
+on = "exec"
+severity = "high"
+when = '''
+   (exe under @temp_dirs and not $temp_exempt and ($server_near or (service and not ($build_in_temp))))
+or (exe ~ @loaders and argv under @temp_dirs and ($server_near or service) and not ($build_in_temp))
+'''
+# Servers also take the file into quarantine (undo puts it back).
+respond = ["freeze", "deny_exec", "quarantine"]
+respond_desktop = ["freeze", "deny_exec"]
+
+[[rule]]
+id = "build_in_temp_by_service"
+title = "A service ran the build tools of a package from a temporary directory"
+title_tr = "Bir servis, bir paketin derleme araçlarını geçici dizinden çalıştırdı"
+on = "exec"
+severity = "low"
+when = 'service and $build_in_temp'
+respond = ["notify"]
+
+[[rule]]
+id = "memfd_exec"
+title = "A program was run from memory (memfd)"
+title_tr = "Bellekten (memfd) bir program çalıştırıldı"
+on = "exec"
+severity = "critical"
+# Container runtimes (root only) start containers from a memfd copy of themselves.
+when = 'exe.memfd and not prior.root_exe ~ @container_runtimes and not (exe.script and shell and exe.foreign)'
+respond = ["freeze", "kill"]
+
+[[rule]]
+id = "memfd_script_in_container"
+title = "A shell script was run from memory in a container"
+title_tr = "Bir konteynerde bellekten bir kabuk betiği çalıştırıldı"
+on = "exec"
+severity = "low"
+# Alpine's package manager (apk 3) runs install scripts this way. The shell
+# itself comes from disk, and what the script starts is judged as usual.
+when = 'exe.memfd and exe.script and shell and exe.foreign'
+respond = ["notify"]
+
+[[rule]]
+id = "download_pipe_shell"
+title = "A service piped a download into a shell"
+title_tr = "Bir servis indirdiği içeriği kabuğa aktardı"
+on = "exec"
+severity = "high"
+when = '''
+shell and ($server_near or service) and cmdline contains ["curl", "wget", "fetch"]
+and cmdline matches "\|\s*(sudo\s+)?(\S*/)?(sh|bash|dash|zsh|ash)(\s|$)"
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "deleted_binary_exec"
+title = "A deleted program was run"
+title_tr = "Silinmiş bir program çalıştırıldı"
+on = "exec"
+severity = "high"
+# reexec: a program re-executing its own (since upgraded) binary, e.g. a
+# browser starting helpers through /proc/self/exe.
+when = '''
+exe.deleted and not exe.memfd and not reexec
+and not prior.root_exe ~ @package_managers and not prior.root_exe ~ @container_runtimes
+and not ancestors.root_exe ~ @package_managers and not ancestors.root_exe ~ @container_runtimes
+'''
+respond = ["freeze"]
+# Daemons not yet restarted after an upgrade run deleted binaries: only
+# the moment of the exec counts (spec 1G).
+at_start = false
+
+[[rule]]
+id = "shell_connects_out"
+title = "A shell connected to a public address"
+title_tr = "Bir kabuk internetteki bir adrese bağlandı"
+on = "connect"
+severity = "high"
+when = 'shell and remote.public and not $below_session'
+# Servers also block the remote end for an hour (block_addr_ttl_minutes);
+# resolvers, gateways, the management session, this host's addresses and
+# protected.toml `addrs` are never blocked (phase 2D).
+respond = ["freeze", "block_remote"]
+respond_desktop = ["freeze"]
+
+[[rule]]
+id = "listener_from_tmp"
+title = "A program from a temporary directory opened a port"
+title_tr = "Geçici dizindeki bir program port açtı"
+on = "bind"
+severity = "high"
+# Port 0 asks for an ephemeral port. Desktop loopback listeners are local
+# tools (test servers, language servers).
+when = '''
+local.port != 0 and not (profile == "desktop" and local.loopback) and not $temp_exempt
+and (exe under @temp_dirs or (profile == "server" and exe under @home_dirs and not local.loopback))
+'''
+respond = ["deny_bind", "freeze"]
+
+# ---------------------------------------------------------------------------
+# Phase 1C baseline rules. Precision first: anything a person does by hand
+# either needs a server or service above it, or only notifies. Only clear
+# reverse shells are killed; everything else is frozen (undoable).
+
+[[rule]]
+id = "fifo_reverse_shell"
+title = "A shell command builds a reverse shell through a named pipe"
+title_tr = "Bir kabuk komutu adlandırılmış boru ile reverse shell kuruyor"
+on = "exec"
+severity = "critical"
+when = '''
+shell and argv contains ["mkfifo", "mknod"] and script matches "(^|[;&|(\n]\s*)(\S*/)?(mkfifo|mknod)\s"
+and script matches "(^|[;&|(\n]\s*)(\S*/)?(nc|ncat|netcat|telnet|socat|openssl\s+s_client)\s"
+and script matches "\|\s*(\S*/)?(sh|bash|dash|zsh|ash)\b"
+'''
+respond = ["freeze", "kill"]
+
+[[rule]]
+id = "pipe_reverse_shell"
+title = "A network client is piped into a shell (reverse shell)"
+title_tr = "Bir ağ istemcisi kabuğa bağlanıyor (reverse shell)"
+on = "exec"
+severity = "critical"
+# The network tool must be a command, not part of a URL or file name.
+when = '''
+shell and cmdline contains "|" and cmdline contains ["telnet", "nc", "netcat", "s_client"]
+and script matches "(^|[;&|(\n]\s*)(\S*/)?(telnet|nc|ncat|netcat|openssl\s+s_client)\s[^|;&\n]*\|\s*(\S*/)?(sh|bash|dash|zsh|ash)\b"
+'''
+respond = ["freeze", "kill"]
+
+[[rule]]
+id = "awk_network_shell"
+title = "awk opened a network connection (awk reverse shell)"
+title_tr = "awk ağ bağlantısı açtı (awk ile reverse shell)"
+on = "exec"
+severity = "critical"
+when = 'program ~ @awks and cmdline matches "/inet6?/(tcp|udp)/"'
+respond = ["freeze", "kill"]
+
+[[rule]]
+id = "kernel_thread_masquerade"
+title = "A program disguised itself as a kernel thread"
+title_tr = "Bir program kendini çekirdek iş parçacığı gibi gösterdi"
+on = "exec"
+severity = "critical"
+# Kernel threads are never exec'd; a name like [kworker/0:1] from exec is a disguise.
+when = 'argv0 matches "^\[[^\]]+\]$"'
+respond = ["freeze", "kill"]
+
+[[rule]]
+id = "setuid_empty_argv"
+title = "A setuid program was started with an empty command line (privilege escalation attempt)"
+title_tr = "Bir setuid program boş komut satırıyla başlatıldı (yetki yükseltme denemesi)"
+on = "exec"
+severity = "critical"
+# PwnKit-style: argc 0 (the kernel now inserts one empty argument).
+when = 'argv0 == "" and exe ~ @setuid_programs'
+respond = ["freeze"]
+# An empty argv in the start snapshot is often an unreadable one.
+at_start = false
+
+[[rule]]
+id = "tty_upgrade_by_server"
+title = "A program below a server upgraded a shell to a terminal"
+title_tr = "Bir sunucunun altındaki program kabuğu terminale yükseltti"
+on = "exec"
+severity = "high"
+when = '''
+$server_near and (
+   (program ~ @interpreters and cmdline contains "pty.spawn")
+or (exe ~ @script_cmds and argv matches "^-[a-zA-Z]*c$|^--command"))
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "server_runs_tool"
+title = "A server ran a reconnaissance tool, downloader or interpreter"
+title_tr = "Bir sunucu keşif aracı, indirici veya yorumlayıcı çalıştırdı"
+on = "exec"
+severity = "high"
+when = '''
+ancestors.exe ~ @tier1_servers
+and (exe ~ @server_tools or program ~ @interpreters or program ~ @netcats or program ~ @socats)
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "privilege_escalation_from_server"
+title = "A program below a server tried to gain root (sudo, su, pkexec)"
+title_tr = "Bir sunucunun altındaki program root olmaya çalıştı (sudo, su, pkexec)"
+on = "exec"
+severity = "critical"
+when = '$server_near and exe ~ @privilege_tools'
+respond = ["freeze"]
+
+[[rule]]
+id = "account_change_by_server"
+title = "A program below a server changed user accounts"
+title_tr = "Bir sunucunun altındaki program kullanıcı hesaplarını değiştirdi"
+on = "exec"
+severity = "critical"
+when = '''
+$server_near and (exe ~ @account_tools
+  or (shell and cmdline matches ">>?\s*/etc/(passwd|shadow|group|gshadow|sudoers)\b|tee\s+(-a\s+)?/etc/(passwd|shadow|sudoers)\b"))
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "ssh_key_added_by_server"
+title = "A program below a server touched SSH authorized_keys"
+title_tr = "Bir sunucunun altındaki program SSH authorized_keys dosyasına dokundu"
+on = "exec"
+severity = "critical"
+when = '$server_near and cmdline contains "authorized_keys"'
+respond = ["freeze"]
+
+[[rule]]
+id = "persistence_by_server"
+title = "A program below a server set up persistence (cron, systemd, shell start files)"
+title_tr = "Bir sunucunun altındaki program kalıcılık kurdu (cron, systemd, kabuk başlangıç dosyaları)"
+on = "exec"
+severity = "critical"
+when = '''
+$server_near and (exe ~ @cron_tools
+  or cmdline matches "/etc/cron|/var/spool/cron|/etc/systemd/system|\.config/systemd/user|systemctl\s+(--\S+\s+)*(enable|link)\b|/etc/rc\.local|/etc/init\.d/|/etc/update-motd\.d"
+  or cmdline matches "(>>?|\btee\b[^|;&]*\s)\s*\S*(\.bashrc|\.bash_profile|\.profile|\.zshrc|/etc/profile|/etc/profile\.d/\S*|/etc/bash\.bashrc)(\s|$|[;&|])")
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "ld_preload_write"
+title = "/etc/ld.so.preload is being written (library injection into every program)"
+title_tr = "/etc/ld.so.preload yazılıyor (her programa kütüphane enjeksiyonu)"
+on = "exec"
+severity = "high"
+when = '''
+cmdline contains "ld.so.preload"
+and cmdline matches "(>|\btee\b[^|;&]*\s)\s*/etc/ld\.so\.preload|\b(cp|mv|ln|install|dd)\b[^|;&]*\s(of=)?/etc/ld\.so\.preload\s*($|[|;&])"
+and not prior.root_exe ~ @package_managers and not ancestors.root_exe ~ @package_managers
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "kernel_module_from_temp"
+title = "A kernel module was loaded from a temporary directory"
+title_tr = "Geçici bir dizinden çekirdek modülü yüklendi"
+on = "exec"
+severity = "high"
+# kmod is one program that goes by its first argument: called depmod it only
+# writes lists (mkinitramfs does that in /var/tmp).
+when = 'exe ~ @module_loaders and argv under @temp_dirs and argv0 matches "(^|/)(insmod|modprobe|kmod|busybox)$"'
+respond = ["freeze"]
+# Kernel developers test modules from /tmp by hand.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "setuid_in_temp"
+title = "A file in a temporary or home directory was made setuid/setgid"
+title_tr = "Geçici veya ev dizinindeki bir dosyaya setuid/setgid verildi"
+on = "exec"
+severity = "high"
+when = '''
+exe ~ @chmods and (
+   (argv under @temp_dirs and argv matches "(^|,)[ugoa]*[+=][rwxXt]*s|^0?[2-7][0-7]{3}$")
+   # setgid directories in home are ordinary shared folders: setuid only.
+or (argv under @home_dirs and argv matches "(^|,)([ugoa]*[ua][ugoa]*)?[+=][rwxXt]*s|^0?[4-7][0-7]{3}$"))
+'''
+respond = ["freeze"]
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "crypto_miner_args"
+title = "A cryptocurrency miner is running"
+title_tr = "Bir kripto para madencisi çalışıyor"
+on = "exec"
+severity = "high"
+when = '''
+(cmdline contains ["stratum", "STRATUM", "Stratum"] and cmdline icontains ["stratum+tcp://", "stratum+ssl://", "stratum+tls://", "stratum2+tcp://"])
+or exe endswith @miner_names
+'''
+respond = ["freeze"]
+# People mine on purpose on their own desktops.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "base64_pipe_shell"
+title = "A service decoded base64 into a shell"
+title_tr = "Bir servis base64 ile kodlanmış içeriği kabuğa aktardı"
+on = "exec"
+severity = "high"
+when = '''
+shell and ($server_near or service) and cmdline contains "base64" and cmdline matches "base64\b[^|;&]*\s(-d|--decode|-D)\b"
+and cmdline matches "\|\s*(sudo\s+)?(\S*/)?(sh|bash|dash|zsh|ash|python[0-9.]*|perl)\b|\beval\b"
+'''
+respond = ["freeze"]
+
+# `python3 -c "exec(b64decode('…'))"`: install scripts of bad packages and
+# the first step of many attacks. sshuttle and mitogen (Ansible) send
+# themselves to another machine the same way, so this only tells.
+[[rule]]
+id = "hidden_inline_code"
+title = "An interpreter was given encoded code to run"
+title_tr = "Bir yorumlayıcıya kodlanmış (gizli) kod çalıştırıldı"
+on = "exec"
+severity = "medium"
+when = '''
+program ~ @interpreters and argv matches "^-[a-zA-Z]*[cer]|^--eval"
+and cmdline matches "(?s)\b(exec|eval|execfile|Function|compile|assert)\s*\(.{0,120}(b64decode|b32decode|b85decode|a2b_base64|a2b_hex|fromhex|unhexlify|decompress|decode_base64|base64_decode|gzinflate|gzuncompress|str_rot13|hex2bin|atob|codecs\\.decode|Buffer\\.from\\(|['\"](base64|hex|zip|rot13)['\"])"
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "container_escape_nsenter"
+title = "A program inside a container tried to enter the host's namespaces"
+title_tr = "Bir konteynerin içindeki program ana makinenin isim alanlarına girmeye çalıştı"
+on = "exec"
+severity = "critical"
+when = 'exe.foreign and exe ~ @nsenters and cmdline matches "\s(-t\s*1|--target[= ]1)(\s|$)"'
+respond = ["freeze"]
+
+[[rule]]
+id = "temp_binary_connects_out"
+title = "A program from a temporary directory connected to the internet"
+title_tr = "Geçici dizindeki bir program internete bağlandı"
+on = "connect"
+severity = "high"
+when = 'exe under @temp_dirs and not $temp_exempt and remote.public and not $below_session'
+respond = ["freeze", "block_remote"]
+# Installers (rustup-init and the like) run from /tmp on desktops.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "netcat_listener"
+title = "netcat or socat is listening on the network"
+title_tr = "netcat veya socat ağı dinliyor"
+on = "listen"
+severity = "high"
+when = '(program ~ @netcats or program ~ @socats) and not local.loopback and not net.foreign and not $below_session'
+respond = ["freeze"]
+# Not every terminal is on the list; people try nc by hand.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "history_tampering"
+title = "Shell history was erased or disabled"
+title_tr = "Kabuk geçmişi silindi veya kapatıldı"
+on = "exec"
+severity = "medium"
+when = '''
+   (exe ~ @file_wipers and argv endswith "_history")
+or (exe ~ @linkers and argv == "/dev/null" and argv endswith "_history")
+or (shell and cmdline contains ["HIST", "history"] and cmdline matches "HISTFILE=/dev/null|unset\s+HISTFILE|history\s+-c|HISTSIZE=0")
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "log_tampering"
+title = "Login or security logs were erased"
+title_tr = "Oturum veya güvenlik kayıtları silindi"
+on = "exec"
+severity = "medium"
+when = '''
+   (exe ~ @file_wipers and argv matches "^/var/log/(wtmp|btmp|lastlog|faillog|auth\.log|secure|syslog|messages|audit/audit\.log)$")
+or (exe ~ @file_wipers and argv matches "^/(var|run)/log/journal(/|$)")
+or (exe endswith "/journalctl" and argv matches "^--vacuum-(time=[0-9]{0,2}(s|sec|seconds?|m|min)?|size=[0-9]*[KB]?|files=[01])$")
+or (shell and cmdline contains "/var/log/" and cmdline matches ">\s*/var/log/(wtmp|btmp|lastlog|faillog|auth\.log|secure|syslog|messages|audit/audit\.log)\b")
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "defense_evasion"
+title = "A firewall, audit or security service (or Vigil) was switched off"
+title_tr = "Bir güvenlik duvarı, denetim veya güvenlik servisi (ya da Vigil) kapatıldı"
+on = "exec"
+severity = "medium"
+when = '''
+   # Flushing everything, not one chain (dockerd, fail2ban, libvirt flush their own chains).
+   (exe ~ @firewall_tools and cmdline matches "\s(-F|--flush|-X|--delete-chain)\s*($|\s-)|-P\s+(INPUT|FORWARD)\s+ACCEPT")
+or (exe ~ @nft_tools and cmdline matches "\bflush\s+ruleset\b|\bdelete\s+table\s+(inet\s+)?vigil\b")
+or (exe ~ @systemctls and argv in ["stop", "disable", "mask", "kill"]
+    and argv matches "^(firewalld|ufw|nftables|iptables|auditd|apparmor|vigil-(core|sensor|responder))(\.service)?$")
+or (exe ~ @setenforces and argv in ["0", "permissive", "Permissive"])
+or (exe ~ @ufws and argv == "disable")
+or (exe ~ @auditctls and (argv == "-D" or cmdline matches "\s-e\s*0\b"))
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "hidden_temp_exec"
+title = "A hidden program in a temporary directory was run"
+title_tr = "Geçici dizindeki gizli bir program çalıştırıldı"
+on = "exec"
+severity = "medium"
+when = 'exe under @temp_dirs and exe matches "/\.[^/.][^/]*(/|$)" and not $temp_exempt'
+respond = ["notify"]
+second_signal = true
+
+# `curl -o /tmp/x …; sh /tmp/x`: the program is the shell, so the rule on
+# programs in /tmp does not see it. Build servers do it too: only told.
+[[rule]]
+id = "temp_script_by_service"
+title = "A service ran a script from a temporary directory"
+title_tr = "Bir servis geçici dizinden betik çalıştırdı"
+on = "exec"
+severity = "medium"
+when = '''
+(shell or program ~ @interpreters) and ($server_near or service) and not ($build_in_temp)
+and cmdline matches "^\S+(\s+-[a-zA-Z]+)*\s+(/tmp|/var/tmp|/dev/shm)/\S"
+'''
+respond = ["notify"]
+second_signal = true
+
+# A hidden directory is ordinary (~/.local/bin), a program with a hidden name
+# of its own is not. NixOS names its wrapped programs like this.
+[[rule]]
+id = "hidden_program"
+title = "A program with a hidden file name was run"
+title_tr = "Adı gizli (nokta ile başlayan) bir program çalıştırıldı"
+on = "exec"
+severity = "medium"
+when = 'exe matches "/\.[^/]+$" and not trusted_exe under @temp_dirs and not trusted_exe under ["/usr", "/nix/store"]'
+respond = ["notify"]
+second_signal = true
+
+# No rule on files sees `debugfs -R 'cat /etc/shadow' /dev/sda1`: it reads
+# the disk. People do this to rescue files.
+[[rule]]
+id = "files_read_from_disk"
+title = "Files were read straight from the disk, past the file system"
+title_tr = "Dosyalar, dosya sistemi atlanarak doğrudan diskten okundu"
+on = "exec"
+severity = "medium"
+when = '''
+(exe matches "/debugfs$" and cmdline matches "\b(cat|dump|rdump|dump_unused|block_dump)\b")
+or (exe matches "/btrfs$" and cmdline matches "\srestore\s")
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "truncated_shell_command"
+title = "A service ran a shell command too long for Vigil to read completely"
+title_tr = "Bir servis Vigil'in tamamını okuyamadığı kadar uzun bir kabuk komutu çalıştırdı"
+on = "exec"
+severity = "high"
+# The sensor keeps the first 1 KiB of argv; padding could hide a payload
+# from every command-line rule.
+when = 'shell and argv.truncated and ($server_near or service)'
+respond = ["freeze"]
+respond_desktop = ["notify"]
+
+# ---------------------------------------------------------------------------
+# Phase 1F: credential theft (file_access events from watch.toml).
+
+[[rule]]
+id = "browser_secrets_read"
+title = "A program that is not a browser read saved browser cookies or passwords"
+title_tr = "Tarayıcı olmayan bir program kayıtlı tarayıcı çerezlerini veya şifrelerini okudu"
+on = "file_access"
+severity = "high"
+# The infostealer case. Freezing is undoable; a copy by hand (cp, tar) is
+# frozen too and shows up as a notification.
+when = 'file.class == "browser_secrets" and not trusted_exe ~ @browsers and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools and not trusted_exe ~ @file_windows'
+respond = ["freeze"]
+
+[[rule]]
+id = "ssh_key_read"
+title = "A program other than SSH read an SSH private key"
+title_tr = "SSH dışında bir program SSH özel anahtarını okudu"
+on = "file_access"
+severity = "high"
+when = 'file.class == "ssh_keys" and not trusted_exe ~ @ssh_tools and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools'
+respond = ["freeze"]
+# People look at their own keys on desktops.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "keyring_read"
+title = "A program read the keyring, GnuPG keys or password store"
+title_tr = "Bir program anahtarlığı, GnuPG anahtarlarını veya şifre deposunu okudu"
+on = "file_access"
+severity = "high"
+# pass(1) runs find, tree and git inside the store.
+when = '''
+file.class == "keyrings" and not trusted_exe ~ @keyring_tools and not ancestors(3).trusted_exe ~ @keyring_tools
+and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools and not trusted_exe ~ @file_windows
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "wallet_read"
+title = "A program other than the wallet read a cryptocurrency wallet"
+title_tr = "Cüzdan uygulaması dışında bir program kripto para cüzdanını okudu"
+on = "file_access"
+severity = "high"
+when = 'file.class == "wallets" and not trusted_exe ~ @wallet_tools and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools and not trusted_exe ~ @file_windows'
+respond = ["freeze"]
+
+[[rule]]
+id = "cloud_token_read"
+title = "An unexpected program read cloud or developer credentials"
+title_tr = "Beklenmeyen bir program bulut veya geliştirici kimlik bilgilerini okudu"
+on = "file_access"
+severity = "medium"
+# Cloud CLIs are Python, Go and Node programs: alone this only notifies;
+# with another finding (a reverse shell, a miner) the case is critical.
+# A tool's own helper (docker -> docker-credential-*) counts as the tool;
+# scripts a package manager runs (npm -> sh -> node, pip -> python) do not.
+when = '''
+file.class == "cloud_tokens" and not trusted_exe ~ @cloud_tools
+and not (parent.trusted_exe ~ @cloud_tools and not shell and not program ~ @interpreters)
+and not trusted_exe ~ @backup_tools and not (trusted_exe ~ @sync_tools and service) and not trusted_exe ~ @file_windows
+'''
+respond = ["notify"]
+second_signal = true
+
+# ---------------------------------------------------------------------------
+# Phase 3S: programs that listen or watch. The sensor names the devices
+# (classes keyboard and camera), watch.toml does not.
+
+[[rule]]
+id = "keyboard_read"
+title = "A program reads what is typed on the keyboard (keylogger)"
+title_tr = "Bir program klavyede yazılanları okuyor (tuş kaydedici)"
+on = "file_access"
+severity = "high"
+# Never frozen: a key remapper Vigil does not know holds the keyboard for
+# itself, and with it frozen nobody could type any more.
+when = 'file.class == "keyboard" and not trusted_exe ~ @keyboard_readers'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "camera_opened"
+title = "A program that is not known for it opened the camera"
+title_tr = "Kamerayla işi bilinmeyen bir program kamerayı açtı"
+on = "file_access"
+severity = "medium"
+when = 'file.class == "camera" and not exe.foreign and not trusted_exe ~ @camera_users and not trusted_exe ~ @browsers'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "camera_opened_sandboxed"
+title = "A sandboxed program (Snap, Flatpak or container) opened the camera"
+title_tr = "Yalıtılmış bir program (Snap, Flatpak veya konteyner) kamerayı açtı"
+on = "file_access"
+severity = "low"
+when = 'file.class == "camera" and exe.foreign'
+respond = ["notify"]
+
+# ---------------------------------------------------------------------------
+# Phase 3R: what comes with a package (supply chain attacks).
+
+[[rule]]
+id = "package_script_reads_secrets"
+title = "A script of a package being installed read your keys, tokens or passwords"
+title_tr = "Kurulan bir paketin betiği anahtarlarınızı, jetonlarınızı veya parolalarınızı okudu"
+on = "file_access"
+severity = "critical"
+# git, ssh and the cloud CLIs read their own files also when a script calls
+# them. ~/.npmrc and the like are read by nested installers all the time:
+# cloud_token_read tells about those.
+when = '''
+file.class in ["ssh_keys", "cloud_tokens", "browser_secrets", "keyrings", "wallets"] and $package_script
+and not trusted_exe ~ @ssh_tools and not trusted_exe ~ @cloud_tools and not trusted_exe ~ @keyring_tools and not trusted_exe ~ @browsers
+and not file.path endswith ["/.npmrc", "/.netrc", "/.pypirc", "/.git-credentials", "/credentials.toml"]
+'''
+respond = ["freeze"]
+with_ancestor = true
+
+[[rule]]
+id = "fetched_script_reads_secrets"
+title = "A script straight from the network read your keys, tokens or passwords"
+title_tr = "İnternetten indirilip hemen çalıştırılan bir betik anahtarlarınızı, jetonlarınızı veya parolalarınızı okudu"
+on = "file_access"
+severity = "critical"
+# Phase 3T. `curl … | sh`, `… | base64 -d | bash`, `bash -c "$(curl …)"`:
+# what a page asks people to paste into a terminal. Running one is not told.
+when = '''
+file.class in ["ssh_keys", "cloud_tokens", "browser_secrets", "keyrings", "wallets"] and fetched
+and not trusted_exe ~ @ssh_tools and not trusted_exe ~ @cloud_tools and not trusted_exe ~ @keyring_tools and not trusted_exe ~ @browsers
+and not file.path endswith ["/.npmrc", "/.netrc", "/.pypirc", "/.git-credentials", "/credentials.toml"]
+'''
+respond = ["freeze"]
+with_ancestor = true
+
+[[rule]]
+id = "package_script_opens_login"
+title = "A script of a package being installed changed who may log in or become root"
+title_tr = "Kurulan bir paketin betiği kimin oturum açabileceğini veya root olabileceğini değiştirdi"
+on = "file_access"
+severity = "critical"
+when = 'file.write and file.class in ["ssh_access", "privileges"] and $package_script and not ancestors.trusted_exe ~ @package_managers'
+respond = ["freeze"]
+with_ancestor = true
+
+[[rule]]
+id = "package_script_persists"
+title = "A script of a package being installed set something to start by itself"
+title_tr = "Kurulan bir paketin betiği kendiliğinden başlayacak bir şey ekledi"
+on = "file_access"
+severity = "high"
+# Some tools add their completions to ~/.bashrc this way.
+when = 'file.write and file.class in ["user_start", "system_start"] and $package_script'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "package_script_download"
+title = "A script of a package being installed ran something it downloaded"
+title_tr = "Kurulan bir paketin betiği indirdiği bir şeyi çalıştırdı"
+on = "exec"
+severity = "high"
+when = '''
+shell and $package_script and cmdline contains ["curl", "wget"]
+and cmdline matches "\|\s*(sudo\s+)?(\S*/)?(sh|bash|dash|zsh|ash|node|python3?|perl)(\s|$)"
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "file_manager_reads_secrets"
+title = "A file manager opened saved passwords, browser data or a wallet"
+title_tr = "Dosya yöneticisi kayıtlı parolaları, tarayıcı verisini veya bir cüzdanı açtı"
+on = "file_access"
+severity = "medium"
+# Looking into the folder is enough for this. Not silent: other programs can
+# ask a file manager over D-Bus to copy files.
+when = 'file.class in ["browser_secrets", "keyrings", "wallets"] and trusted_exe ~ @file_windows'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "credentials_synced"
+title = "A copy or sync tool read saved credentials outside a backup service"
+title_tr = "Bir kopyalama veya eşitleme aracı, yedekleme servisi dışında kayıtlı kimlik bilgilerini okudu"
+on = "file_access"
+severity = "medium"
+# rsync and rclone back up homes, and stealers use them to send what they
+# took. In a system service (a backup timer) they are quiet; elsewhere this
+# only notifies, and with any other finding the case is critical.
+when = 'file.class in ["browser_secrets", "ssh_keys", "keyrings", "wallets"] and trusted_exe ~ @sync_tools and not service'
+respond = ["notify"]
+second_signal = true
+
+# Worms and intruders look for the next machine.
+[[rule]]
+id = "network_sweep"
+title = "A program looks for other machines or open ports in the network"
+title_tr = "Bir program ağda başka makineler veya açık portlar arıyor"
+on = "connect"
+severity = "medium"
+when = '''
+(sweep.hosts > 0 or sweep.ports > 0)
+and not trusted_exe ~ @bulk_connectors and not trusted_exe ~ @network_watchers and not trusted_exe ~ @tier1_servers
+'''
+respond = ["notify"]
+second_signal = true
+
+# The address where a cloud machine asks for its own keys. Libraries of the
+# cloud ask from inside their program; an intruder in a service uses curl.
+[[rule]]
+id = "cloud_keys_asked"
+title = "A command line tool in a service asked for the keys of this cloud machine"
+title_tr = "Bir servisteki komut satırı aracı bu bulut makinesinin anahtarlarını istedi"
+on = "connect"
+severity = "medium"
+when = '''
+remote.addr in ["169.254.169.254", "fd00:ec2::254"] and ($server_near or service)
+and (shell or program ~ @netcats or program ~ @download_tools) and not ancestors.trusted_exe ~ @account_managers
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "connect_flood"
+title = "A program hit the connection rate limit"
+title_tr = "Bir program bağlantı hız sınırına takıldı"
+on = "connect"
+severity = "medium"
+# The kernel reports at most ~200 connects per second per process; beyond
+# that it counts them (net.suppressed) and flags the first one over the
+# limit once per flood (net.rate_limited). A program doing that is
+# scanning, or padding its connects to hide one. Alone this only notifies;
+# with another finding the case is critical.
+when = 'net.rate_limited and not trusted_exe ~ @browsers and not trusted_exe ~ @bulk_connectors'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "tunnel_service"
+title = "A program that is not a browser talks to a tunnel service"
+title_tr = "Tarayıcı olmayan bir program bir tünel servisiyle konuşuyor"
+on = "tls"
+severity = "medium"
+# Command-and-control servers often hide behind ngrok or Cloudflare tunnel
+# addresses, and a reverse tunnel exposes a compromised host. Alone this only
+# notifies; with another finding the case is critical.
+when = 'tls.sni endswith @tunnel_suffixes and not exe.foreign and not trusted_exe ~ @browsers and not trusted_exe ~ @tunnel_tools'
+respond = ["notify"]
+second_signal = true
+
+# What an intruder does first in a service that is not root's. Checks that
+# cron runs do the same: told, and a reason to act only with something else.
+[[rule]]
+id = "searching_for_root"
+title = "A service looks for a way to become root"
+title_tr = "Bir servis root olmanın yolunu arıyor"
+on = "exec"
+severity = "medium"
+when = '''
+service and not $below_session
+and ((exe ~ @finds and cmdline matches "\s-perm\s+[-/+]?(0*[2467][0-7]{3}\b|[ug]*[=+][rwx]*s)")
+  or (exe ~ @getcaps and cmdline matches "^\S+(\s+-[nv]+)*\s+-[nv]*r")
+  or (exe ~ @sudos and cmdline matches "^\S+(\s+-[nSkA]+)*\s+(-[nSkA]*l|--list)\b"))
+'''
+respond = ["notify"]
+second_signal = true
+
+# `ssh -R` and `-D` open a way into this network, from inside. A tunnel that
+# the administrator made a service is started by systemd itself. The pattern
+# walks over ssh's own options: what follows the host is the other side's.
+[[rule]]
+id = "tunnel_by_service"
+title = "A service opened a tunnel to another computer"
+title_tr = "Bir servis başka bir bilgisayara tünel açtı"
+on = "exec"
+severity = "medium"
+when = '''
+service and not $below_session and not ancestors(1).trusted_exe ~ @start_managers and not ancestors(1).trusted_exe ~ @tunnel_keepers
+and ((exe ~ @sshs and cmdline matches "^\S+(\s+-[46AaCfGgKkMNnqsTtVvXxYy]*([46AaCfGgKkMNnqsTtVvXxYy]|[BbcEeFIiJLlmOopQSW]\s*\S+))*(\s+[^-\s]\S*)?(\s+-[46AaCfGgKkMNnqsTtVvXxYy]*([46AaCfGgKkMNnqsTtVvXxYy]|[BbcEeFIiJLlmOopQSW]\s*\S+))*\s+-[46AaCfGgKkMNnqsTtVvXxYy]*([RDw]|o\s*(?i:RemoteForward|DynamicForward|Tunnel)[=\s])")
+  or exe endswith @tunnel_programs)
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "tunnel_service_sandboxed"
+title = "A sandboxed program (Snap, Flatpak or container) talks to a tunnel service"
+title_tr = "Korumalı alanda çalışan bir program (Snap, Flatpak veya konteyner) bir tünel servisiyle konuşuyor"
+on = "tls"
+severity = "low"
+# Snap and Flatpak browsers run in their own mount namespace, where paths
+# cannot tell them from an impostor: reported, but never escalates a case.
+when = 'tls.sni endswith @tunnel_suffixes and exe.foreign'
+respond = ["notify"]
+
+[[rule]]
+id = "exfil_service"
+title = "A program that is not a browser talks to a file-drop, paste or chat-bot service"
+title_tr = "Tarayıcı olmayan bir program dosya bırakma, yapıştırma veya sohbet botu servisiyle konuşuyor"
+on = "tls"
+severity = "medium"
+# Where infostealers send what they took (Telegram bots, file drops).
+when = '''
+(tls.sni in @exfil_hosts or tls.sni endswith @exfil_suffixes)
+and not exe.foreign and not trusted_exe ~ @browsers and not trusted_exe ~ @chat_apps
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "exfil_service_sandboxed"
+title = "A sandboxed program (Snap, Flatpak or container) talks to a file-drop, paste or chat-bot service"
+title_tr = "Korumalı alanda çalışan bir program (Snap, Flatpak veya konteyner) dosya bırakma, yapıştırma veya sohbet botu servisiyle konuşuyor"
+on = "tls"
+severity = "low"
+when = '(tls.sni in @exfil_hosts or tls.sni endswith @exfil_suffixes) and exe.foreign'
+respond = ["notify"]
+
+[[rule]]
+id = "mining_pool"
+title = "A program looked up a cryptocurrency mining pool"
+title_tr = "Bir program kripto para madencilik havuzunun adresini sordu"
+on = "dns"
+severity = "high"
+# Exchange and statistics sites share these names: browsers are exempt.
+when = '''
+(dns.name in @mining_pool_hosts or dns.name endswith @mining_pool_suffixes)
+and not trusted_exe ~ @dns_resolvers and not trusted_exe ~ @browsers
+'''
+respond = ["freeze"]
+# People mine on purpose on their desktops.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "dns_tunnel"
+title = "Data leaves this machine inside DNS names (DNS tunnel)"
+title_tr = "Bu makineden DNS adlarının içinde veri çıkıyor (DNS tüneli)"
+on = "dns"
+severity = "high"
+# Counted over all programs; the one named asked for the last name and may be
+# the system's resolver. Only told: the pieces are already gone, and an
+# unknown security product may work the same way.
+when = 'dns.data > 0 and not dns.name endswith @dns_data_services and not trusted_exe ~ @browsers'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "mining_pool_tls"
+title = "A program connected to a cryptocurrency mining pool over TLS"
+title_tr = "Bir program TLS üzerinden kripto para madencilik havuzuna bağlandı"
+on = "tls"
+severity = "high"
+# Hosts that resolve through systemd-resolved's varlink API send no DNS
+# packet from the miner; the TLS server name still names the pool.
+when = '(tls.sni in @mining_pool_hosts or tls.sni endswith @mining_pool_suffixes) and not trusted_exe ~ @browsers'
+respond = ["freeze"]
+respond_desktop = ["notify"]
+
+# ---------------------------------------------------------------------------
+# Phase 3A: programs that arrange to be started again (watch.toml).
+
+[[rule]]
+id = "persistence_write_by_server"
+title = "A program below a server changed a start file or login file"
+title_tr = "Bir sunucunun altındaki program bir başlangıç veya oturum açma dosyasını değiştirdi"
+on = "file_access"
+severity = "critical"
+when = '$start_file and $server_near'
+respond = ["freeze"]
+
+[[rule]]
+id = "persistence_write_from_temp"
+title = "A program from a temporary directory changed a start file or login file"
+title_tr = "Geçici dizinden çalışan bir program bir başlangıç veya oturum açma dosyasını değiştirdi"
+on = "file_access"
+severity = "critical"
+# Also when it started a shell or cp to do it. Not `exe.deleted`: a program
+# whose package was just updated runs from a deleted file. An installer the
+# user started in a terminal (rustup-init runs from /tmp) only notifies,
+# through the rules below.
+when = '''
+$start_file and not $temp_exempt and not (profile == "desktop" and $below_session) and not ancestors.trusted_exe ~ @package_managers
+and (exe under @temp_dirs or exe.memfd or ancestors(3).exe under @temp_dirs or ancestors(3).exe.memfd)
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "ld_preload_changed"
+title = "/etc/ld.so.preload was changed (a library loaded into every program)"
+title_tr = "/etc/ld.so.preload değiştirildi (her programa yüklenen kütüphane)"
+on = "file_access"
+severity = "critical"
+when = 'file.write and file.path == "/etc/ld.so.preload" and not trusted_exe ~ @package_managers and not ancestors.trusted_exe ~ @package_managers'
+respond = ["freeze"]
+# Someone at the keyboard may do this on purpose.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "login_access_changed"
+title = "A program changed who may log in or become root"
+title_tr = "Bir program kimin oturum açabileceğini veya root olabileceğini değiştirdi"
+on = "file_access"
+severity = "medium"
+when = 'file.write and file.class in ["ssh_access", "privileges"] and not $start_file_owner and not $by_hand'
+respond = ["notify"]
+
+[[rule]]
+id = "autostart_added"
+title = "A program set something to start with your session"
+title_tr = "Bir program oturumunuzla birlikte başlayacak bir şey ekledi"
+on = "file_access"
+severity = "low"
+when = 'file.write and file.class == "user_start" and not $start_file_owner and not trusted_exe ~ @colour_tools and not $by_hand'
+respond = ["notify"]
+
+[[rule]]
+id = "system_start_changed"
+title = "A program set something to start with the system"
+title_tr = "Bir program sistemle birlikte başlayacak bir şey ekledi"
+on = "file_access"
+severity = "medium"
+when = 'file.write and file.class in ["system_start", "system_parts"] and not $start_file_owner and not $by_hand'
+respond = ["notify"]
+
+# Seen in the kernel, whatever program does it (chmod, a Python line, tar).
+[[rule]]
+id = "root_program_made"
+title = "A program made a file that runs with root rights"
+title_tr = "Bir program root yetkisiyle çalışan bir dosya oluşturdu"
+on = "file_access"
+severity = "high"
+when = '''
+file.class in ["setuid_file", "file_capabilities"]
+and not $start_file_owner and not trusted_exe ~ @image_tools and not ($below_session and (shell or trusted_exe ~ @hand_tools or trusted_exe ~ @right_tools))
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "root_program_in_temp"
+title = "A file with root rights appeared in a temporary or home directory"
+title_tr = "Geçici veya ev dizininde root yetkili bir dosya belirdi"
+on = "file_access"
+severity = "high"
+when = '''
+file.class in ["setuid_file", "file_capabilities"] and (file.path under @temp_dirs or file.path under @home_dirs)
+and not $start_file_owner and not trusted_exe ~ @image_tools
+'''
+respond = ["freeze"]
+respond_desktop = ["notify"]
+
+# LD_PRELOAD=/tmp/x.so: a web page that may not start programs has mail()
+# start one with a library of its own. Runtimes unpack libraries there.
+[[rule]]
+id = "temp_library_in_server"
+title = "A program below a server loaded a library from a directory everybody can write to"
+title_tr = "Bir sunucunun altındaki program, herkesin yazabildiği bir dizinden kütüphane yükledi"
+on = "file_access"
+severity = "high"
+when = 'file.class == "temp_library" and $server_near and $system_program and not trusted_exe ~ @library_unpackers'
+respond = ["freeze"]
+
+[[rule]]
+id = "temp_library_in_service"
+title = "A system program in a service loaded a library from a directory everybody can write to"
+title_tr = "Bir servisteki sistem programı, herkesin yazabildiği bir dizinden kütüphane yükledi"
+on = "file_access"
+severity = "medium"
+when = 'file.class == "temp_library" and service and $system_program and not trusted_exe ~ @library_unpackers and not $below_session'
+respond = ["notify"]
+second_signal = true
+
+# Making an account or a password is work of people, installers and the
+# programs that manage a whole machine.
+# crontab and systemctl write the file themselves, so the file rules see
+# nothing wrong. What counts is who asked them.
+[[rule]]
+id = "start_added_by_service"
+title = "A service scheduled a job or switched on another service"
+title_tr = "Bir servis zamanlanmış görev kurdu veya başka bir servisi açtı"
+on = "exec"
+severity = "medium"
+when = '''
+service and not $below_session and not ancestors.trusted_exe ~ @package_managers and not ancestors.trusted_exe ~ @account_managers
+and ((exe ~ @cron_tools and cmdline matches "^\S+(\s+-[uq]\s*\S+)*\s+(-|-[fmt]\s.*|[^-\s].*)$")
+  or (exe ~ @systemctls and argv in ["enable", "link", "edit", "reenable"]))
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "account_tool_by_service"
+title = "A service made or changed an account"
+title_tr = "Bir servis hesap oluşturdu veya değiştirdi"
+on = "exec"
+severity = "medium"
+when = '''
+exe ~ @account_tools and service and not $below_session and not ancestors.trusted_exe ~ @package_managers
+and not ancestors.trusted_exe ~ @account_managers
+'''
+respond = ["notify"]
+second_signal = true
+
+# What lies on the disk goes with it: no file rule sees this.
+[[rule]]
+id = "disk_overwritten"
+title = "A program writes to a disk in use, past its file system"
+title_tr = "Bir program kullanımdaki bir diske, dosya sistemini atlayarak yazıyor"
+on = "file_access"
+severity = "critical"
+when = '''
+file.write and file.class == "disk_in_use" and not trusted_exe ~ @disk_tools and not trusted_exe ~ @package_managers
+and not ($below_session and trusted_exe ~ @hand_tools)
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "system_program_changed"
+title = "Something other than a package manager changed the system's programs"
+title_tr = "Paket yöneticisi dışında bir şey sistemin programlarını değiştirdi"
+on = "file_access"
+severity = "medium"
+when = '''
+file.write and file.class == "system_programs" and not $start_file_owner and not trusted_exe ~ @program_installers and not $by_hand
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "accounts_changed"
+title = "A program wrote to the list of users or passwords itself"
+title_tr = "Bir program kullanıcı ya da parola listesine kendisi yazdı"
+on = "file_access"
+severity = "medium"
+when = '''
+file.write and file.class in ["accounts", "password_hashes"]
+and not $start_file_owner and not trusted_exe ~ @account_tools and not trusted_exe ~ @login_programs and not $by_hand
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "password_hashes_read"
+title = "A program read the password hashes or the SSH keys of this machine"
+title_tr = "Bir program parola özetlerini veya bu makinenin SSH anahtarlarını okudu"
+on = "file_access"
+severity = "medium"
+when = '''
+not file.write and file.class == "password_hashes"
+and not $start_file_owner and not trusted_exe ~ @account_tools and not trusted_exe ~ @login_programs and not $by_hand
+'''
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "command_shadowed"
+title = "A program put its own sudo, su or ssh before the real one"
+title_tr = "Bir program gerçek sudo, su veya ssh yerine geçecek bir dosya koydu"
+on = "file_access"
+severity = "high"
+when = 'file.write and file.class == "command_shadow" and not $start_file_owner and not $by_hand'
+respond = ["notify"]
+second_signal = true
+
+[[rule]]
+id = "network_trust_changed"
+title = "A program changed which names or certificates this machine believes"
+title_tr = "Bir program bu makinenin güvendiği adları veya sertifikaları değiştirdi"
+on = "file_access"
+severity = "medium"
+when = 'file.write and file.class == "network_trust" and not $start_file_owner and not trusted_exe ~ @trust_tools and not $by_hand'
+respond = ["notify"]
+
+[[rule]]
+id = "browser_settings_forced"
+title = "A program forced settings or extensions on a browser"
+title_tr = "Bir program bir tarayıcıya zorla ayar veya eklenti koydu"
+on = "file_access"
+severity = "medium"
+when = 'file.write and file.class == "browser_control" and not $start_file_owner and not trusted_exe ~ @browsers and not $by_hand'
+respond = ["notify"]
+second_signal = true
+
+# ---------------------------------------------------------------------------
+# Phase 3B: files destroyed in bulk, and kernel modules.
+
+[[rule]]
+id = "vigil_files_changed"
+title = "A program changed Vigil's settings or programs"
+title_tr = "Bir program Vigil'in ayarlarını ya da programlarını değiştirdi"
+on = "file_access"
+severity = "high"
+when = 'file.write and file.class == "vigil" and not trusted_exe ~ @vigil_programs and not $start_file_owner and not $by_hand'
+respond = ["notify"]
+
+# ---------------------------------------------------------------------------
+# Phase 3E: files that name a program the kernel starts as root, outside of
+# every container.
+
+[[rule]]
+id = "container_changes_kernel_helper"
+title = "A container or suspicious program named a program for the kernel to start as root"
+title_tr = "Bir konteyner ya da şüpheli bir program, çekirdeğin root olarak başlatacağı bir program belirledi"
+on = "file_access"
+severity = "critical"
+when = '''
+file.write and file.class == "kernel_helper" and not file.path endswith "/binfmt_misc/register"
+and (exe.foreign or exe.memfd or exe under @temp_dirs or $server_near)
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "kernel_helper_changed"
+title = "A program set which program the kernel starts as root"
+title_tr = "Bir program, çekirdeğin root olarak başlatacağı programı belirledi"
+on = "file_access"
+severity = "high"
+# Images for other processor types register themselves from a container.
+when = '''
+file.write and file.class == "kernel_helper" and not trusted_exe ~ @kernel_helper_owners and not $by_hand
+and not ancestors.trusted_exe ~ @package_managers
+'''
+respond = ["notify"]
+
+[[rule]]
+id = "ransomware_pattern"
+title = "A program is reading and destroying your files one after another (ransomware pattern)"
+title_tr = "Bir program dosyalarınızı peş peşe okuyup yok ediyor (fidye yazılımı deseni)"
+on = "file_churn"
+severity = "critical"
+# A packer only counts as the owner's when typed in a terminal: scripts of
+# ransomware use 7z and gpg too.
+when = '''
+churn.documents >= 3 and churn.personal >= 1 and not $bulk_file_work and not trusted_exe ~ @file_services and not $typed_shell
+and not churn.apart
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "bulk_file_destruction"
+title = "A program read and destroyed many pictures, videos or documents"
+title_tr = "Bir program çok sayıda resim, video ya da belgeyi okuyup yok etti"
+on = "file_churn"
+severity = "medium"
+# Only pictures and archives may be a game update; behind a file service is
+# another program or machine; one kind only may be a converter. Read by one
+# program and removed by another in one go: packed, then tidied up.
+when = '''
+not $bulk_file_work
+and ((churn.documents >= 3 and (churn.personal == 0 or trusted_exe ~ @file_services or $typed_shell or churn.apart)) or (churn.documents in [1, 2] and churn.files >= 160))
+'''
+respond = ["notify"]
+
+[[rule]]
+id = "module_from_unusual_place"
+title = "A kernel module was loaded from outside the system's module directories"
+title_tr = "Sistemin modül dizinleri dışından bir çekirdek modülü yüklendi"
+on = "module_load"
+severity = "critical"
+when = '''
+(module.trusted_path and not file.path under @module_dirs)
+or (not module.from_file and not trusted_exe ~ @memory_module_loaders)
+'''
+respond = ["freeze"]
+# People build and test drivers.
+respond_desktop = ["notify"]
+
+[[rule]]
+id = "module_from_container"
+title = "A program in a container or private file view loaded a kernel module"
+title_tr = "Konteynerdeki ya da kendine özel dosya görünümündeki bir program çekirdek modülü yükledi"
+on = "module_load"
+severity = "high"
+# Network plugins of container hosts do this with the host's own modules;
+# the path cannot tell.
+when = 'module.from_file and not module.trusted_path'
+respond = ["notify"]
+
+# ---------------------------------------------------------------------------
+# Phase 3C: kernel exploits, other programs' memory, BPF loads.
+
+[[rule]]
+id = "kernel_privilege_jump"
+title = "A program became root without any system call that allows it (kernel exploit)"
+title_tr = "Bir program, izin veren hiçbir sistem çağrısı olmadan root oldu (çekirdek açığı)"
+on = "privilege_jump"
+severity = "critical"
+when = 'privilege.from_uid != 0'
+respond = ["freeze"]
+
+[[rule]]
+id = "memory_of_secret_holder"
+title = "A program opened the memory of a browser, key agent or login program"
+title_tr = "Bir program bir tarayıcının, anahtar aracının ya da oturum programının belleğini açtı"
+on = "memory_access"
+severity = "critical"
+when = '''
+(target.exe ~ @browsers or target.exe ~ @keyring_tools or target.exe ~ @secret_holders)
+and target.same_app == false and target.ancestor == false
+and not trusted_exe ~ @crash_handlers and not ($below_session and trusted_exe ~ @debuggers)
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "temp_program_reads_memory"
+title = "A program in a temporary directory opened another program's memory"
+title_tr = "Geçici dizindeki bir program başka bir programın belleğini açtı"
+on = "memory_access"
+severity = "critical"
+when = '''
+(exe under @temp_dirs or exe.memfd) and not $temp_exempt
+and target.same_app == false and target.ancestor == false and target.descendant == false
+'''
+respond = ["freeze"]
+
+[[rule]]
+id = "bpf_from_user_directory"
+title = "A program in a home or temporary directory loaded code into the kernel (BPF)"
+title_tr = "Ev dizinindeki ya da geçici dizindeki bir program çekirdeğe kod yükledi (BPF)"
+on = "bpf_load"
+severity = "high"
+when = 'exe under @temp_dirs or exe under @home_dirs or exe.memfd'
+respond = ["freeze"]
+# Developers of BPF programs run them from their home.
+respond_desktop = ["notify"]

@@ -1,0 +1,13 @@
+[package]
+name = "vigil-arbiter"
+description = "Vigil arbiter: deterministic policy checks for every proposed action"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vigil-proto = { path = "../vigil-proto" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+proptest = "1"

@@ -1,0 +1,51 @@
+# Vigil port policy (phase 1B).
+#
+# Listeners on loopback are always local-only. Everything that listened
+# when Vigil first ran is the baseline (/var/lib/vigil/core/ports-baseline.json
+# or <state_dir>/ports-baseline.json) and counts as expected. New exposed
+# listeners are "unexpected"; database ports on a public address are
+# "forbidden" unless allowed here.
+
+# "proto/port" or "proto/port:/path/to/executable" (`*` within one component).
+allow = []
+
+# Never blocked by Vigil (your remote access).
+management_port = 22
+
+database_ports = [3306, 5432, 6379, 27017, 9200, 11211, 5984, 9042]
+
+# Programs that may open raw or packet sockets (DHCP clients and servers,
+# network managers, VPNs, IDSs, capture and diagnostic tools). Matched by
+# path; paths seen from a private mount namespace never match. Other
+# programs are reported (never frozen).
+raw_allow = [
+  "/usr/sbin/dhclient", "/sbin/dhclient", "/usr/bin/dhcpcd", "/usr/sbin/dhcpcd",
+  "/usr/lib/systemd/systemd-networkd", "/lib/systemd/systemd-networkd",
+  "/usr/bin/NetworkManager", "/usr/sbin/NetworkManager",
+  "/usr/bin/wpa_supplicant", "/usr/sbin/wpa_supplicant", "/usr/bin/iwd", "/usr/lib/iwd/iwd", "/usr/libexec/iwd",
+  "/usr/bin/tcpdump", "/usr/sbin/tcpdump", "/usr/bin/dumpcap",
+  "/usr/bin/ping", "/bin/ping", "/usr/bin/arping", "/usr/sbin/arping", "/usr/bin/traceroute", "/usr/sbin/traceroute",
+  "/usr/bin/mtr-packet", "/usr/sbin/mtr-packet", "/usr/lib/systemd/systemd-resolved", "/usr/bin/avahi-daemon", "/usr/sbin/avahi-daemon",
+  "/usr/bin/keepalived", "/usr/sbin/keepalived", "/usr/bin/lldpd", "/usr/sbin/lldpd",
+  "/usr/sbin/dhcpd", "/usr/bin/dhcpd", "/usr/sbin/kea-dhcp4", "/usr/bin/kea-dhcp4", "/usr/sbin/kea-dhcp6", "/usr/bin/kea-dhcp6",
+  "/usr/sbin/hostapd", "/usr/bin/hostapd", "/sbin/udhcpc", "/usr/bin/udhcpc", "/usr/sbin/dnsmasq", "/usr/bin/dnsmasq",
+  "/usr/bin/suricata", "/usr/sbin/suricata", "/usr/bin/zeek", "/usr/sbin/arpwatch", "/usr/bin/iftop", "/usr/sbin/iftop",
+  "/usr/sbin/tailscaled", "/usr/bin/tailscaled", "/usr/bin/nmap", "/usr/bin/wireshark",
+]
+
+# Programs whose UDP sockets on ephemeral ports are client sockets (WebRTC
+# calls, HTTP/3, games), not listeners: not reported. Fixed ports and TCP
+# are still judged. Matched by path.
+udp_clients = [
+  "/usr/lib/firefox/firefox", "/usr/lib64/firefox/firefox", "/usr/lib/firefox-esr/firefox-esr", "/opt/firefox*/firefox",
+  "/usr/lib/firefox-developer-edition/firefox", "/usr/lib/firefox-nightly/firefox", "/usr/lib/librewolf/librewolf",
+  "/opt/zen-browser-bin/zen-bin", "/opt/zen/zen-bin", "/usr/lib/zen-browser/zen-bin", "/usr/lib/floorp/floorp",
+  "/opt/google/chrome/chrome", "/usr/lib/chromium/chromium", "/usr/lib/chromium-browser/chromium-browser",
+  "/opt/brave.com/brave/brave", "/opt/vivaldi/vivaldi-bin", "/opt/microsoft/msedge/msedge", "/opt/helium-browser-bin/helium",
+  "/usr/bin/qemu-system-*", "/usr/libexec/qemu-kvm",
+  # Time synchronisation: every query comes from a new port.
+  "/usr/lib/systemd/systemd-timesyncd", "/usr/sbin/chronyd", "/usr/bin/chronyd", "/usr/sbin/ntpd", "/usr/bin/ntpd",
+  "/usr/bin/warp-svc", "/bin/warp-svc",
+  "/usr/lib/discord/Discord", "/opt/discord/Discord", "/usr/bin/telegram-desktop", "/usr/lib/signal-desktop/signal-desktop",
+]
+

@@ -1,0 +1,1082 @@
+{
+  "$defs": {
+    "BpfLoadEvent": {
+      "description": "The process loaded a BPF program into the kernel.",
+      "properties": {
+        "name": {
+          "description": "The name its author gave it.",
+          "type": "string"
+        },
+        "prog_type": {
+          "description": "`enum bpf_prog_type` of the kernel.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prog_type",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CgroupEvent": {
+      "description": "A new cgroup; `process.cgroup_id` is its id, not that of its maker.",
+      "properties": {
+        "path": {
+          "description": "From the root of the hierarchy: `/system.slice/x.service`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "DnsEvent": {
+      "description": "A DNS query the process sent (its first question).",
+      "properties": {
+        "name": {
+          "description": "Lowercase; bytes outside printable ASCII written as `\\xNN`.",
+          "type": "string"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "qtype": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "server": {
+          "format": "ip",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "qtype",
+        "server",
+        "port"
+      ],
+      "type": "object"
+    },
+    "ExecEvent": {
+      "properties": {
+        "argv": {
+          "description": "Arguments, lossy UTF-8, bounded to 1024 bytes in total.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "argv_truncated": {
+          "type": "boolean"
+        },
+        "filename": {
+          "description": "Name as passed to execve (untrusted: may be relative or `/dev/fd/N`).",
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/Image",
+          "description": "The script or binary being executed."
+        },
+        "interpreter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Image"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `#!` scripts: the interpreter the kernel ran."
+        },
+        "parent": {
+          "$ref": "#/$defs/ProcessKey"
+        },
+        "stdin": {
+          "$ref": "#/$defs/Stdio",
+          "description": "Where the program reads from and writes to."
+        },
+        "stdout": {
+          "$ref": "#/$defs/Stdio"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "filename",
+        "image",
+        "argv",
+        "argv_truncated",
+        "parent",
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "ExitEvent": {
+      "description": "The last thread of a process exited. `exit_code` is the raw wait status.",
+      "properties": {
+        "exit_code": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "exit_code"
+      ],
+      "type": "object"
+    },
+    "Family": {
+      "enum": [
+        "inet",
+        "inet6"
+      ],
+      "type": "string"
+    },
+    "FileAccessEvent": {
+      "description": "A watched sensitive file (credentials, keys, browser secrets) was opened;\nreported once per process and file.",
+      "properties": {
+        "class": {
+          "description": "Watch class from `watch.toml` (e.g. `browser_secrets`).",
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/FileKey"
+        },
+        "op": {
+          "$ref": "#/$defs/FileOp"
+        },
+        "path": {
+          "description": "Path of the watched file as the sensor found it (for a watched\ndirectory: the directory plus the opened file's name).",
+          "type": "string"
+        },
+        "write": {
+          "description": "Opened for writing, or put there by one of the other operations.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "file",
+        "path",
+        "class",
+        "write"
+      ],
+      "type": "object"
+    },
+    "FileChurnEvent": {
+      "description": "The process read files and then destroyed them (overwrote, deleted or\nreplaced them), as an encryptor does. Reported at 20 files within 30\nseconds and at every doubling.",
+      "properties": {
+        "apart": {
+          "description": "One child read the files and another destroyed most of them in one\ngo: `zip -r a.zip docs && rm -r docs`.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "Files so far in this window, each counted once.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kinds": {
+          "description": "Kinds (lowercase extensions) of the last 16.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files",
+        "kinds"
+      ],
+      "type": "object"
+    },
+    "FileFlags": {
+      "description": "Properties of the executed inode, read by the kernel.",
+      "properties": {
+        "memfd": {
+          "description": "Anonymous memory file (`memfd_create`).",
+          "type": "boolean"
+        },
+        "other_mnt_ns": {
+          "default": false,
+          "description": "Executed from a mount namespace other than PID 1's: the path may be\na bind-mount disguise and must not earn trust or a file deny.",
+          "type": "boolean"
+        },
+        "sandbox": {
+          "description": "With `other_mnt_ns`: the mount namespace belongs to the initial user\nnamespace and has PID 1's root (a systemd service sandbox such as\nPrivateTmp or ProtectSystem). Core trusts the path only when the\nprocess also runs in a system service.",
+          "type": "boolean"
+        },
+        "unlinked": {
+          "description": "`i_nlink == 0`: deleted file or memfd, reachable only through an fd.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unlinked",
+        "memfd"
+      ],
+      "type": "object"
+    },
+    "FileIdentityEvent": {
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/FileKey"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
+    "FileKey": {
+      "description": "Kernel identity of a file: `(s_dev, i_ino, i_generation, ctime)`.\n`dev` is the kernel's internal `s_dev`, which can differ from `stat`'s\ndevice number (e.g. on btrfs subvolumes). On btrfs every subvolume shares\n`s_dev` and snapshots copy inode numbers, so `subvol` belongs to the key\n(DESIGN §7.3).",
+      "properties": {
+        "ctime_nsec": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ctime_sec": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "dev": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "generation": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ino": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subvol": {
+          "description": "btrfs subvolume id (low 32 bits); 0 on other file systems and in\nrecords of versions that did not know it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dev",
+        "ino",
+        "generation",
+        "ctime_sec",
+        "ctime_nsec"
+      ],
+      "type": "object"
+    },
+    "FileOp": {
+      "description": "How a process reached a watched file.",
+      "oneOf": [
+        {
+          "enum": [
+            "open",
+            "link",
+            "symlink",
+            "mkdir"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "rename",
+          "description": "Another file was renamed to this name.",
+          "type": "string"
+        },
+        {
+          "const": "rights",
+          "description": "The file now lends its owner's rights (setuid) or capabilities.",
+          "type": "string"
+        }
+      ]
+    },
+    "ForkEvent": {
+      "description": "A new process (not a thread). `process` is the forking process.",
+      "properties": {
+        "child": {
+          "$ref": "#/$defs/ProcessKey"
+        }
+      },
+      "required": [
+        "child"
+      ],
+      "type": "object"
+    },
+    "Image": {
+      "description": "An executed file as the kernel resolved it. `path` is built from the\ndentry chain, never from the caller-supplied name.",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/FileKey"
+        },
+        "flags": {
+          "$ref": "#/$defs/FileFlags"
+        },
+        "path": {
+          "type": "string"
+        },
+        "path_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "path_truncated",
+        "file",
+        "flags"
+      ],
+      "type": "object"
+    },
+    "MapDeniedEvent": {
+      "description": "An executable mapping of a denied file was refused (the file run through\n`ld.so`, preloaded or dlopened). Always a denial.",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/FileKey"
+        },
+        "name": {
+          "description": "The file's name (last path component).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "name"
+      ],
+      "type": "object"
+    },
+    "MemoryAccessEvent": {
+      "description": "The process may now read and write another process's memory (debugger\nattach, `/proc/<pid>/mem`, `process_vm_readv`). Once per pair and minute.",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/ProcessKey"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "ModuleLoadEvent": {
+      "description": "The process loaded a kernel module.",
+      "properties": {
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Image"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The module's file; absent when the bytes came from memory (`init_module`)."
+        }
+      },
+      "type": "object"
+    },
+    "NetEvent": {
+      "properties": {
+        "addr": {
+          "format": "ip",
+          "type": "string"
+        },
+        "family": {
+          "$ref": "#/$defs/Family"
+        },
+        "other_net_ns": {
+          "default": false,
+          "description": "The socket lives in a network namespace other than PID 1's\n(container, `unshare -n`): not a host port.",
+          "type": "boolean"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proto": {
+          "$ref": "#/$defs/Proto"
+        },
+        "rate_limited": {
+          "description": "The first event of this process over the kernel's rate limit in\nthis flood (once per flood, not per report).",
+          "type": "boolean"
+        },
+        "suppressed": {
+          "description": "Connects of this process the kernel did not report since its last\nreported one (per-process rate limit; connect events only).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "family",
+        "addr",
+        "port",
+        "proto",
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "PrivilegeJumpEvent": {
+      "description": "The process is root although no system call made it root: its credentials\nwere changed inside the kernel, as privilege-escalation exploits do.",
+      "properties": {
+        "from_uid": {
+          "description": "The user it should have been.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from_uid"
+      ],
+      "type": "object"
+    },
+    "ProcessKey": {
+      "description": "Identity of a process: thread-group id plus the group leader's\n`start_boottime` (ns). Survives PID reuse.",
+      "properties": {
+        "pid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_time_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "start_time_ns"
+      ],
+      "type": "object"
+    },
+    "ProcessRef": {
+      "description": "The process that caused an event. Identity is `(pid, start_time_ns)`;\n`comm` is informational only and must never be trusted.",
+      "properties": {
+        "cgroup_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "comm": {
+          "type": "string"
+        },
+        "gid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_time_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "tid",
+        "start_time_ns",
+        "uid",
+        "gid",
+        "cgroup_id",
+        "comm"
+      ],
+      "type": "object"
+    },
+    "Proto": {
+      "oneOf": [
+        {
+          "enum": [
+            "tcp",
+            "udp"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "other": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "other"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RawSocketEvent": {
+      "description": "A raw (`SOCK_RAW`) or packet (`AF_PACKET`) socket was created.",
+      "properties": {
+        "protocol": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sock_type": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "socket_family": {
+          "description": "Address family number (2 = AF_INET, 10 = AF_INET6, 17 = AF_PACKET).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "socket_family",
+        "sock_type",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "SnapshotEvent": {
+      "description": "A process that existed when the sensor started (from a BPF task iterator).",
+      "properties": {
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "argv_truncated": {
+          "type": "boolean"
+        },
+        "image": {
+          "$ref": "#/$defs/Image"
+        },
+        "parent": {
+          "$ref": "#/$defs/ProcessKey"
+        }
+      },
+      "required": [
+        "parent",
+        "image",
+        "argv",
+        "argv_truncated"
+      ],
+      "type": "object"
+    },
+    "SocketFilterEvent": {
+      "description": "A packet filter was attached to a socket (`SO_ATTACH_FILTER` = 26,\n`SO_ATTACH_BPF` = 50, reuseport variants 51/52).",
+      "properties": {
+        "optname": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "socket_family": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "socket_family",
+        "optname"
+      ],
+      "type": "object"
+    },
+    "Stdio": {
+      "description": "What one end of a program is connected to.",
+      "oneOf": [
+        {
+          "enum": [
+            "unknown",
+            "tty",
+            "file",
+            "pipe"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "device",
+          "description": "`/dev/null` and other devices that are no terminal.",
+          "type": "string"
+        },
+        {
+          "const": "local",
+          "description": "A socket that is not a network connection.",
+          "type": "string"
+        },
+        {
+          "const": "loopback",
+          "description": "A network connection to this machine.",
+          "type": "string"
+        },
+        {
+          "const": "net",
+          "description": "A network connection to another machine.",
+          "type": "string"
+        }
+      ]
+    },
+    "TamperEvent": {
+      "description": "The process tried to stop or inject into a Vigil daemon; the kernel\nrefused it (self-protection).",
+      "properties": {
+        "detail": {
+          "description": "Signal number (`signal`) or ptrace access mode (`ptrace`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "op": {
+          "$ref": "#/$defs/TamperOp"
+        },
+        "target_pid": {
+          "description": "The Vigil daemon's process id.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "target_pid",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "TamperOp": {
+      "description": "What was refused to protect a Vigil daemon.",
+      "oneOf": [
+        {
+          "const": "signal",
+          "description": "A signal (kill, stop, ...).",
+          "type": "string"
+        },
+        {
+          "const": "ptrace",
+          "description": "A ptrace attach or a write to its memory.",
+          "type": "string"
+        },
+        {
+          "const": "bpf",
+          "description": "Opening one of Vigil's BPF maps for writing, or one of its links\n(to delete denies or detach programs). `target_pid` is 0 and\n`detail` the object's id.",
+          "type": "string"
+        },
+        {
+          "const": "cgroup",
+          "description": "A control file of Vigil's cgroup opened for writing (`detail` 0), or\na daemon moved out of it (1; this cannot be refused).",
+          "type": "string"
+        },
+        {
+          "const": "limit",
+          "description": "Limits or priority of a daemon (`detail` 1 rlimit, 2 scheduler,\n3 nice, 4 io priority).",
+          "type": "string"
+        }
+      ]
+    },
+    "TlsEvent": {
+      "description": "A TLS ClientHello the process sent on a new TCP connection.",
+      "properties": {
+        "addr": {
+          "format": "ip",
+          "type": "string"
+        },
+        "alpn": {
+          "description": "First ALPN protocol (e.g. `h2`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ja4": {
+          "description": "JA4 TLS client fingerprint; absent when the hello was cut before\nits extensions ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sni": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "description": "The kernel copied only part of the hello.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "addr",
+        "port",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "enum": [
+        "allowed",
+        "denied"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ExecEvent",
+      "properties": {
+        "type": {
+          "const": "exec",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/NetEvent",
+      "properties": {
+        "type": {
+          "const": "connect",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/NetEvent",
+      "properties": {
+        "type": {
+          "const": "bind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/FileIdentityEvent",
+      "properties": {
+        "type": {
+          "const": "file_identity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/ForkEvent",
+      "properties": {
+        "type": {
+          "const": "fork",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/ExitEvent",
+      "properties": {
+        "type": {
+          "const": "exit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/SnapshotEvent",
+      "properties": {
+        "type": {
+          "const": "snapshot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/NetEvent",
+      "description": "A socket started listening (address and port as bound).",
+      "properties": {
+        "type": {
+          "const": "listen",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/RawSocketEvent",
+      "properties": {
+        "type": {
+          "const": "raw_socket",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/SocketFilterEvent",
+      "properties": {
+        "type": {
+          "const": "socket_filter",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/NetEvent",
+      "description": "A listening socket found by the start-up (or requested) snapshot.",
+      "properties": {
+        "type": {
+          "const": "listener",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/FileAccessEvent",
+      "properties": {
+        "type": {
+          "const": "file_access",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/DnsEvent",
+      "properties": {
+        "type": {
+          "const": "dns",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/TlsEvent",
+      "properties": {
+        "type": {
+          "const": "tls",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/MapDeniedEvent",
+      "properties": {
+        "type": {
+          "const": "map_denied",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/TamperEvent",
+      "properties": {
+        "type": {
+          "const": "tamper",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/FileChurnEvent",
+      "properties": {
+        "type": {
+          "const": "file_churn",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/ModuleLoadEvent",
+      "properties": {
+        "type": {
+          "const": "module_load",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/PrivilegeJumpEvent",
+      "properties": {
+        "type": {
+          "const": "privilege_jump",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/MemoryAccessEvent",
+      "properties": {
+        "type": {
+          "const": "memory_access",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/BpfLoadEvent",
+      "properties": {
+        "type": {
+          "const": "bpf_load",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/CgroupEvent",
+      "properties": {
+        "type": {
+          "const": "cgroup",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "boot_ns": {
+      "description": "CLOCK_BOOTTIME nanoseconds.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "process": {
+      "$ref": "#/$defs/ProcessRef"
+    },
+    "schema": {
+      "type": "string"
+    },
+    "seq": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "seq",
+    "boot_ns",
+    "process"
+  ],
+  "title": "Event",
+  "type": "object"
+}

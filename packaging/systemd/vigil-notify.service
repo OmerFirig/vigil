@@ -1,0 +1,15 @@
+# Desktop notifications for Vigil's decisions (a user unit).
+# Enable as your user:  systemctl --user enable --now vigil-notify
+# Needs membership in the vigil-view group (log out and in after install).
+[Unit]
+Description=Vigil desktop notifications
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=@BIN@/vigil notify
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

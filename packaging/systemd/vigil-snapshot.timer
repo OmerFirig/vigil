@@ -1,0 +1,9 @@
+[Unit]
+Description=Vigil: hourly snapshot of the user's data (btrfs)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

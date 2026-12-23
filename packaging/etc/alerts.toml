@@ -1,0 +1,67 @@
+# Vigil: where alerts are sent (vigil-alerts.service). For machines nobody
+# sits at. Nothing is sent as long as there is no [[target]] here.
+#
+# What leaves this machine: its name, and the text of decisions and alarms
+# (programs, paths, addresses). Only root can read this file.
+#
+# After a change: sudo vigil alerts --test
+#                 sudo systemctl restart vigil-alerts
+
+# Decisions from this severity on: low | medium | high | critical.
+# Alarms, and decisions Vigil acted on, are always sent.
+min_severity = "high"
+# Also tell when the mode, a setting or an exception was changed.
+changes = true
+# Also when Vigil itself does not answer for this long.
+silent_seconds = 120
+# en | tr
+language = "en"
+# Name of the machine in the messages. Default: its host name.
+# host = "web-1"
+
+# Examples: remove "#: " and fill in your own values.
+
+#: [[target]]
+#: name = "phone"
+#: kind = "ntfy"                      # https://ntfy.sh or your own server
+#: url = "https://ntfy.sh/a-long-secret-name"
+#: token = ""
+
+#: [[target]]
+#: name = "slack"
+#: kind = "slack"
+#: url = "https://hooks.slack.com/services/..."
+
+#: [[target]]
+#: name = "discord"
+#: kind = "discord"
+#: url = "https://discord.com/api/webhooks/..."
+
+#: [[target]]
+#: name = "telegram"
+#: kind = "telegram"
+#: token = "123456:abc"
+#: chat = "123456789"
+
+#: [[target]]
+#: name = "hook"
+#: kind = "webhook"                   # JSON: host, title, text, urgent, records
+#: url = "https://example.org/vigil"
+#: token = ""                         # sent as "Authorization: Bearer"
+
+#: [[target]]
+#: name = "mail"
+#: kind = "mail"
+#: url = "smtps://mail.example.org:465"   # or smtp://...:587 (STARTTLS)
+#: from = "vigil@example.org"
+#: to = "me@example.org"
+#: user = "vigil@example.org"
+#: password = ""
+
+# Asks for this address every few minutes while Vigil is well. A service such
+# as healthchecks.io then tells you when this machine falls silent.
+#: [[target]]
+#: name = "alive"
+#: kind = "ping"
+#: url = "https://hc-ping.com/..."
+#: every_minutes = 10

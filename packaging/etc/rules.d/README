@@ -1,0 +1,31 @@
+Local Vigil rules. Files named *.toml in this directory are loaded after
+/etc/vigil/rules.toml, in name order, and are kept on reinstall.
+
+A file may extend lists, add macros and rules, and switch shipped rules off.
+Check your changes with:  sudo vigil-core --check-config
+Then restart:             sudo systemctl restart vigil-core
+
+The desktop app writes its own choices to 90-gui.toml and replaces that file
+every time: do not edit it, add another file.
+
+Example (/etc/vigil/rules.d/50-local.toml):
+
+    # I mine on purpose on this machine. `disable` must come first: after a
+    # [lists] or [macros] header TOML would read it as part of that table.
+    disable = ["crypto_miner_args"]
+
+    # My terminal emulator: shells below it are interactive sessions.
+    [lists]
+    terminals = ["/opt/myterm/bin/myterm"]
+
+    [[rule]]
+    id = "backup_tool_from_tmp"
+    title = "The backup tool was started from a temporary directory"
+    title_tr = "Yedekleme aracı geçici bir dizinden başlatıldı"
+    on = "exec"
+    severity = "high"
+    when = 'exe under @temp_dirs and argv0 endswith "restic"'
+    respond = ["freeze"]
+
+The rule language is described in
+docs/specs/2026-12-08-phase-1c-rules-design.md.

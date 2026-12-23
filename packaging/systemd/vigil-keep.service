@@ -1,0 +1,35 @@
+[Unit]
+Description=Vigil: keeps earlier versions of start and login files
+Documentation=file:/etc/vigil/watch.toml
+ConditionKernelCommandLine=!vigil.disable=1
+
+[Service]
+Type=oneshot
+ExecStart=@BIN@/vigil keep
+StateDirectory=vigil-keep
+TimeoutStartSec=60
+Slice=vigil.slice
+Nice=10
+CPUWeight=20
+CPUQuota=25%
+IOSchedulingClass=idle
+MemoryMax=128M
+NoNewPrivileges=yes
+# Reads start files in every home; CHOWN gives the list of changes (without
+# contents) to the vigil-view group.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+# Not RestrictSUIDSGID: it takes openat2 away.
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

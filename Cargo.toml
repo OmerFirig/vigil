@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["crates/vigil-ebpf"]
+# The static musl build (`cargo build --target x86_64-unknown-linux-musl`)
+# builds these; the desktop app is a glibc binary: `cargo build -p vigil-gui`.
+default-members = [
+  "crates/vigil-arbiter", "crates/vigil-cli", "crates/vigil-core", "crates/vigil-ebpf-common", "crates/vigil-execgate",
+  "crates/vigil-proto", "crates/vigil-responder", "crates/vigil-runtime", "crates/vigil-sensor", "crates/vigil-store", "crates/vigil-yara",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+version = "0.0.1"

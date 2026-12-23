@@ -1,0 +1,17 @@
+#cloud-config
+disable_root: false
+ssh_pwauth: false
+ssh_authorized_keys:
+  - __PUBKEY__
+package_update: true
+packages:
+  - bpftool
+  - python3
+  - strace
+  - iproute
+  - util-linux
+runcmd:
+  # Fedora's default LSM list already contains bpf; make it explicit anyway.
+  - grubby --update-kernel=ALL --args="lsm=lockdown,capability,yama,selinux,bpf,landlock,integrity"
+  - cloud-init clean --logs
+  - poweroff

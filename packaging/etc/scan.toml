@@ -1,0 +1,22 @@
+# The scheduled scan (vigil-scan-files.timer, once a day, idle priority):
+# programs, scripts and libraries changed since the last run in these
+# directories. After new signatures or a change here, all of them again.
+# Turned on with:  sudo packaging/install.sh --scan-files
+# or:              sudo systemctl enable --now vigil-scan-files.timer
+# Matches are only reported.
+
+paths = ["/home", "/root", "/tmp", "/var/tmp", "/dev/shm", "/usr/local", "/opt", "/srv", "/var/www"]
+# Directories with these names are left out.
+skip = [".vigil-snapshots", ".snapshots", ".git"]
+
+# Files that arrive here are looked at right away, before anybody runs them
+# (vigil-scan.service, always on): programs, scripts and archives. A file
+# whose SHA-256 is listed as malware cannot be started afterwards; anything
+# else is only reported. "downloads" is the download directory of every user.
+# An empty list turns this off.
+arrivals = ["downloads", "/tmp", "/var/tmp", "/dev/shm", "/var/www", "/srv/http", "/srv/www", "/usr/share/nginx/html"]
+
+# USB sticks, memory cards and disk images are scanned when they are mounted:
+# programs, scripts and archives, for a minute at most (a stick cannot be
+# taken out while it is read). Matches are only reported.
+media = true

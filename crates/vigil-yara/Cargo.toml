@@ -1,0 +1,12 @@
+[package]
+name = "vigil-yara"
+description = "YARA rules without a C library: parser, string search and conditions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+aho-corasick = "1"
+regex = "1"
+regex-syntax = "0.8"

@@ -1,0 +1,11 @@
+/target
+/vm/images/
+/training/.venv/
+__pycache__/
+/records/
+*.parquet
+/.superpowers/
+/images/
+/CLAUDE.md
+/docs/HANDOFF.md
+/docs/decisions/host-shadow-day1-rulings.md
