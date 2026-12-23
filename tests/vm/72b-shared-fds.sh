@@ -72,7 +72,18 @@ as_user() { runuser -u $U -- "$@"; }
 # One that will be frozen: it ends, and its output with it, after 3 seconds.
 thief() { timeout -s KILL 3 runuser -u $U -- env LC_ALL=C "$@"; }
 # The guard is held right after the walk whose status core shows.
-refused() { local got; got=$(thief head -c 1 "$1" 2>&1); [[ $got == *"ermission denied"* ]]; }
+# It may be frozen before it has said so ("head: "): no answer, ask again. One
+# byte of the file is one, and the wrong one.
+refused() {
+    local got i
+    for i in 1 2 3 4 5; do
+        got=$(thief head -c 1 "$1" 2>&1)
+        [[ $got == *"ermission denied"* ]] && return 0
+        echo "try $i of $1: '$got'" >&2
+        [[ -z $got || $got == "head:"* ]] || return 1
+    done
+    return 1
+}
 wait_until 5 refused "$W" || fail "the guard does not hold"
 
 # Those who may, may: also a script's own process, its forks, and what the
@@ -132,6 +143,7 @@ wait_until 5 refused "$S" || fail "a replaced file is open to everybody"
 # listed by its directory (a wallet), one listed by its own name, and both
 # after a look at the homes that does not find them any more.
 as_user mkdir -p $H/out.d $H/.electrum/wallets
+since=$(python3 -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))')
 as_user ln "$W" $H/out.d/w-link; refused $H/out.d/w-link || fail "a link to a wallet is open to everybody"
 as_user bash -c "echo top-secret >$H/.electrum/wallets/w2; mv $H/.electrum/wallets/w2 $H/out.d/w2"
 refused $H/out.d/w2 || fail "a wallet moved away is open to everybody"
@@ -147,6 +159,16 @@ wait_until 10 refused "$D/logins.json" || fail "the sensor did not look again"
 for f in old-cookies m/firefox/a.default/cookies.sqlite w-link w2; do
     refused "$H/out.d/$f" || fail "$f is open to everybody after a while"
 done
+# The kernel's own word, also for those frozen before they could say anything.
+V events -n 4000 --json >/tmp/ev72b.json
+python3 - "$since" <<'PY' || fail "an open of a moved file was not refused"
+import json, sys
+evs = [json.loads(l)["event"] for l in open("/tmp/ev72b.json") if l.strip()]
+opens = [e for e in evs if e["type"] == "file_access" and e["process"]["comm"] == "head" and e["boot_ns"] > int(sys.argv[1])]
+free = [e for e in opens if not e.get("denied")]
+print(f"{len(opens)} opens by head, {len(free)} not refused")
+sys.exit(not opens or bool(free))
+PY
 got=$(thief unshare -rm bash -c "mkdir -p /tmp/ov/{u,w,m} && mount -t overlay overlay -o lowerdir=$H/.electrum/wallets,upperdir=/tmp/ov/u,workdir=/tmp/ov/w,userxattr /tmp/ov/m && exec cat /tmp/ov/m/w" 2>&1)
 grep -q top-secret <<<"$got" && fail "read through an overlay"
 # Who makes such a file (a backup unpacked) is no thief.
