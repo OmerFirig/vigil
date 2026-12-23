@@ -63,13 +63,15 @@ Açıklama: 🧊 dondurulur · 💀 öldürülür · ⛔ engellenir/kapatılır 
 
 | Senaryo | İzlenen dosyalar | Yanıt |
 |---|---|---|
-| Tarayıcı olmayan bir programın çerez ya da kayıtlı şifre okuması | Firefox (XDG `~/.config/mozilla` dahil), LibreWolf, Waterfox, Zen, Floorp, Chrome, Chromium, Brave, Vivaldi, Edge, Opera, Helium; cüzdan eklentileri | 🧊 |
+| Tarayıcı olmayan bir programın çerez ya da kayıtlı şifre okuması | Firefox (XDG `~/.config/mozilla` dahil), LibreWolf, Waterfox, Zen, Floorp, Chrome, Chromium, Brave, Vivaldi, Edge, Opera, Helium; cüzdan eklentileri | ⛔🧊 |
 | Tarayıcının, anahtar aracının, parola yöneticisinin ya da oturum programının belleği | `/proc/<pid>/mem`, `process_vm_readv`, terminalden başlatılmamış bir hata ayıklayıcı | 🧊 |
-| SSH özel anahtarlarının SSH dışında okunması | `~/.ssh/id_*`, `*.pem` | 🧊 🖧 / 🔔 🖥️ |
-| Anahtarlıklar ve şifre depoları | GNOME Keyring, KWallet, GnuPG özel anahtarları, `pass` | 🧊 |
-| Kripto cüzdanları | Electrum, Bitcoin Core, Exodus, Ethereum keystore | 🧊 |
+| SSH özel anahtarlarının SSH dışında okunması | `~/.ssh/id_*`, `*.pem` | ⛔🧊 🖧 / 🔔 🖥️ |
+| Anahtarlıklar ve şifre depoları | GNOME Keyring, KWallet, GnuPG özel anahtarları, `pass` | ⛔🧊 |
+| Kripto cüzdanları | Electrum, Bitcoin Core, Exodus, Ethereum keystore | ⛔🧊 |
 | Bulut ve geliştirici kimlik bilgileri | AWS, gcloud, Azure, kube, Docker, git, `gh`, `.netrc`, `.npmrc`, PyPI, Cargo, rclone | 🔔 |
 | Kopyalama/eşitleme araçlarının yedek dışında gizli dosya okuması | `rsync`, `rclone`, `syncthing` | 🔔 |
+
+⛔ Uygulama modunda çekirdek dosyayı hiç açmaz; program hiçbir şey okuyamaz, ardından dondurulur. Hangi programların okuyabileceği kuralda yazar (`rules.toml` içindeki `trusted_exe` listeleri); kendi programınızı `rules.d/` içinde aynı adlı listeye ekleyin ya da `sudo vigil exceptions add` ile tek programa izin verin. Vigil'den önce çalışmaya başlamış programlar reddedilemez. Kapsamadıkları: [tehdit modeli](THREAT_MODEL.tr.md).
 
 Çekirdek, izlenen bir dosyanın her süreç tarafından yalnızca **ilk** açılışını bildirir. İzleme listesi güvenli kurulur: ev dizinine bırakılmış sembolik bağlantılar asla izlenmez.
 

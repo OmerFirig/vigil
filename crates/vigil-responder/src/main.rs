@@ -117,7 +117,9 @@ fn main() -> Result<()> {
     // Quarantined files live next to the undo records (root-only).
     let qdir = cli.undo_dir.parent().map(|p| p.join("quarantine")).unwrap_or_else(|| PathBuf::from("/var/lib/vigil-responder/quarantine"));
     let quarantine = vigil_responder::quarantine::Quarantine::new(&qdir)?;
-    let resp = Responder::new(q, undo).with_quarantine(quarantine).with_protected_addrs(Box::new(move |source| {
+    let resp = Responder::new(q, undo).with_quarantine(quarantine).with_vital(Box::new(|pid| {
+        vigil_responder::vital::why_vital(pid, std::path::Path::new("/proc"), std::path::Path::new("/run/systemd/sessions"))
+    })).with_protected_addrs(Box::new(move |source| {
         let p = vigil_responder::addrs::management_port(std::path::Path::new("/etc/vigil/ports.toml")).unwrap_or(port);
         vigil_responder::addrs::live_protected(p, source)
     }));

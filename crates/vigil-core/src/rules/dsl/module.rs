@@ -78,6 +78,17 @@ impl DslModule {
         let root = if r.with_ancestor { captures.first().map(|(k, _)| *k).or_else(|| tree.fetched_root(subject)).unwrap_or(subject) } else { subject };
         let mut targets = vec![subject];
         targets.extend(tree.descendants(subject));
+        // Whoever has its memory or its descriptors goes on with what it
+        // got. Not at an exec: that is where the sharing ends.
+        let joined = if matches!(ev.kind, EventKind::Exec(_)) { subject } else { tree.joined_root(subject) };
+        if joined != subject {
+            let live = tree.get(joined).is_some_and(|p| p.exited_at_ns.is_none());
+            for k in live.then_some(joined).into_iter().chain(tree.descendants(joined)) {
+                if !targets.contains(&k) {
+                    targets.push(k);
+                }
+            }
+        }
         if root != subject {
             let live = tree.get(root).is_some_and(|p| p.exited_at_ns.is_none());
             for k in live.then_some(root).into_iter().chain(tree.descendants(root)) {
@@ -131,6 +142,9 @@ impl DslModule {
             EventKind::FileAccess(fa) => {
                 f.evidence.push(("file".into(), fa.path.clone()));
                 f.evidence.push(("class".into(), fa.class.clone()));
+                if fa.denied {
+                    f.evidence.push(("open".into(), "refused by the kernel, nothing was read".into()));
+                }
                 if fa.write {
                     f.evidence.push(("change".into(), if fa.op == vigil_proto::FileOp::Open { "write" } else { fa.op.name() }.into()));
                 }
@@ -161,6 +175,8 @@ impl DslModule {
         for resp in responses {
             match resp {
                 Resp::Notify => f.proposals.push(proposal(ActionKind::Notify, Target::None)),
+                // Done already, in the kernel (`Engine::guards`).
+                Resp::Refuse => {}
                 Resp::Freeze => f.proposals.push(proposal(ActionKind::FreezeProcess, Target::Processes(targets.clone()))),
                 Resp::Kill => f.proposals.push(proposal(ActionKind::KillProcessTree, Target::Processes(targets.clone()))),
                 // From a private mount namespace the path may disguise a

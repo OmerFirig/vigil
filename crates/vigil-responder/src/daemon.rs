@@ -104,7 +104,11 @@ pub struct Responder<C: Containment> {
     /// Address ranges never blocked, read at the moment of a block.
     protected_addrs: ProtectedAddrs,
     quarantine: Option<crate::quarantine::Quarantine>,
+    vital: Vital,
 }
+
+/// Why a process must never be stopped, if there is a reason.
+pub type Vital = Box<dyn Fn(u32) -> Option<String> + Send>;
 
 /// Supplies the address ranges (address, prefix length) never blocked.
 pub type ProtectedAddrs = Box<dyn Fn(bool) -> Vec<(std::net::IpAddr, u8)> + Send>;
@@ -131,7 +135,7 @@ fn unix_now(t: std::time::SystemTime) -> u64 {
 
 impl<C: Containment> Responder<C> {
     pub fn new(cg: C, undo: UndoStore) -> Self {
-        Self { cg, undo, sensor: None, next_req: 1, firewall: Box::new(Nft), boot_id: crate::undo::current_boot_id(), protected_addrs: Box::new(|_| Vec::new()), quarantine: None }
+        Self { cg, undo, sensor: None, next_req: 1, firewall: Box::new(Nft), boot_id: crate::undo::current_boot_id(), protected_addrs: Box::new(|_| Vec::new()), quarantine: None, vital: Box::new(|_| None) }
     }
 
     /// What the file quarantine needs to attest a service sandbox: frozen
@@ -156,6 +160,11 @@ impl<C: Containment> Responder<C> {
 
     pub fn with_quarantine(mut self, q: crate::quarantine::Quarantine) -> Self {
         self.quarantine = Some(q);
+        self
+    }
+
+    pub fn with_vital(mut self, f: Vital) -> Self {
+        self.vital = f;
         self
     }
 
@@ -256,6 +265,14 @@ impl<C: Containment> Responder<C> {
     }
 
     fn try_execute(&mut self, action_id: &str, case: u64, action: Action, expires_in: Option<u64>) -> Result<Option<String>> {
+        if let Action::FreezeProcess { targets, .. } | Action::KillProcessTree { targets } = &action {
+            let scripts = if let Action::FreezeProcess { scripts, .. } = &action { scripts.as_slice() } else { &[] };
+            for k in targets.iter().chain(scripts) {
+                if let Some(why) = (self.vital)(k.pid) {
+                    bail!("process {} is never stopped: {why}", k.pid);
+                }
+            }
+        }
         match &action {
             Action::FreezeProcess { targets, scripts } => {
                 let st = self.cg.freeze(case, targets, scripts)?;

@@ -13,7 +13,7 @@ fn event() -> Event {
         seq: 1,
         boot_ns: 2,
         process: ProcessRef { pid: 3, tid: 3, start_time_ns: 4, uid: 0, gid: 0, cgroup_id: 5, comm: "sh".into() },
-        kind: EventKind::Fork(ForkEvent { child: ProcessKey { pid: 6, start_time_ns: 7 } }),
+        kind: EventKind::Fork(ForkEvent { child: ProcessKey { pid: 6, start_time_ns: 7 }, shares: false }),
     }
 }
 

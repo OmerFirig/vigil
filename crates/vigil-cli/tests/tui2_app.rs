@@ -16,7 +16,7 @@ fn ev(pid: u32, kind: EventKind) -> Event {
 }
 
 fn fork(pid: u32) -> Event {
-    ev(pid, EventKind::Fork(ForkEvent { child: ProcessKey { pid: pid + 1, start_time_ns: 2 } }))
+    ev(pid, EventKind::Fork(ForkEvent { child: ProcessKey { pid: pid + 1, start_time_ns: 2 }, shares: false }))
 }
 
 fn status(mode: Mode, eps: f32) -> FromCore {

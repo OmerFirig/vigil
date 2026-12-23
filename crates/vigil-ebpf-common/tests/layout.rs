@@ -108,3 +108,15 @@ fn payload_record_layout_matches_c() {
     assert_eq!(offset_of!(RawPayloadRecord, data), 376);
     assert!(!is_critical(KIND_NET_PAYLOAD));
 }
+
+#[test]
+fn guard_layouts_match_c() {
+    assert_eq!((size_of::<RawProgram>(), offset_of!(RawProgram, name)), (32, 24));
+    assert_eq!((size_of::<RawReader>(), offset_of!(RawReader, may)), (16, 8));
+    assert_eq!((size_of::<RawGuardCtl>(), offset_of!(RawGuardCtl, until_ns)), (24, 16));
+    assert_eq!(offset_of!(RawTaskRecord, shares), 1);
+    // FNV-1a's published values.
+    assert_eq!(name_hash(b""), 0xcbf29ce484222325);
+    assert_eq!(name_hash(b"foobar"), 0x85944171f73967e8);
+    assert_eq!(name_hash(&[b'a'; 63]), name_hash(&[b'a'; 200]), "cut where the kernel cuts");
+}

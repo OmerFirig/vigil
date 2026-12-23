@@ -33,7 +33,7 @@ title_tr = "Bir kabuk komutu adlandırılmış boru ile reverse shell kuruyor"
 on = "exec"                      # exec | connect | bind | listen
 severity = "critical"            # low | medium | high | critical
 when = 'shell and cmdline matches "mkfifo|mknod" and cmdline matches "\\b(nc|ncat|netcat|telnet|s_client)\\b"'
-respond = ["freeze", "kill"]     # notify | freeze | kill | deny_exec | deny_bind
+respond = ["freeze", "kill"]     # notify | freeze | kill | deny_exec | deny_bind | refuse (2026-12-23, see phase 3AC)
 respond_desktop = ["notify"]     # optional, replaces respond on the desktop profile
 second_signal = false            # optional
 ```

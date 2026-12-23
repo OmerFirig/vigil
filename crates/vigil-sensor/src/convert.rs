@@ -117,7 +117,7 @@ fn stdio(kind: u8) -> Stdio {
 
 pub fn task_to_event(r: &RawTaskRecord, seq: u64) -> Option<Event> {
     let kind = match r.kind {
-        KIND_FORK => EventKind::Fork(ForkEvent { child: ProcessKey { pid: r.child_tgid, start_time_ns: r.child_start_ns } }),
+        KIND_FORK => EventKind::Fork(ForkEvent { child: ProcessKey { pid: r.child_tgid, start_time_ns: r.child_start_ns }, shares: r.shares != 0 }),
         KIND_EXIT => EventKind::Exit(ExitEvent { exit_code: r.exit_code }),
         _ => return None,
     };
@@ -280,6 +280,7 @@ pub fn to_event(r: &RawEvent, seq: u64) -> Option<Event> {
                 FILE_OP_RIGHTS => FileOp::Rights,
                 _ => FileOp::Open,
             },
+            denied: r.verdict == VERDICT_DENIED,
         }),
         _ => return None,
     };
@@ -558,7 +559,7 @@ mod tests {
         r.child_start_ns = 6;
         let ev = record_to_event(&bytes_of(&r), 1).unwrap();
         assert_eq!(ev.process.key(), ProcessKey { pid: 10, start_time_ns: 5 });
-        assert_eq!(ev.kind, EventKind::Fork(ForkEvent { child: ProcessKey { pid: 11, start_time_ns: 6 } }));
+        assert_eq!(ev.kind, EventKind::Fork(ForkEvent { child: ProcessKey { pid: 11, start_time_ns: 6 }, shares: false }));
         r.kind = KIND_EXIT;
         r.exit_code = 256;
         assert_eq!(record_to_event(&bytes_of(&r), 2).unwrap().kind, EventKind::Exit(ExitEvent { exit_code: 256 }));

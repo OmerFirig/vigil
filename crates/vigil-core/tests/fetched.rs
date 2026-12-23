@@ -24,7 +24,7 @@ impl Line {
     fn fork(&mut self, parent: u32, pid: u32, ms: u64) {
         self.at.insert(pid, 1000 * MS + ms * MS);
         let child = self.key(pid);
-        let mut e = ev(self.key(parent), USER_CG, EventKind::Fork(ForkEvent { child }));
+        let mut e = ev(self.key(parent), USER_CG, EventKind::Fork(ForkEvent { child, shares: false }));
         e.boot_ns = child.start_time_ns;
         self.w.run(e);
     }
@@ -42,7 +42,7 @@ impl Line {
     fn steals(&mut self, pid: u32) -> Vec<u32> {
         self.fork(pid, 90, 5000);
         self.exec(90, "/usr/bin/cat", &["cat"]);
-        let fa = vigil_proto::FileAccessEvent { file: image("k", 5).file, path: "/home/u/.ssh/id_rsa".into(), class: "ssh_keys".into(), write: false, op: Default::default() };
+        let fa = vigil_proto::FileAccessEvent { file: image("k", 5).file, path: "/home/u/.ssh/id_rsa".into(), class: "ssh_keys".into(), write: false, op: Default::default(), denied: false };
         let f = self.w.run(ev(self.key(90), USER_CG, EventKind::FileAccess(fa)));
         let Some(f) = rule(&f, "fetched_script_reads_secrets") else { return vec![] };
         let vigil_arbiter::Target::Processes(t) = &f.proposals[0].target else { panic!() };

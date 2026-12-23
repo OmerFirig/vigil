@@ -15,7 +15,7 @@ fn event(kind: EventKind) -> Event {
 }
 
 fn fork() -> Event {
-    event(EventKind::Fork(ForkEvent { child: ProcessKey { pid: 2, start_time_ns: 2 } }))
+    event(EventKind::Fork(ForkEvent { child: ProcessKey { pid: 2, start_time_ns: 2 }, shares: false }))
 }
 
 fn exit() -> Event {

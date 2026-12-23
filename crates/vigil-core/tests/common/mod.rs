@@ -97,7 +97,7 @@ pub fn foreign(mut img: Image) -> Image {
 
 pub fn exec_img(w: &mut World, pid: u32, parent: u32, img: Image, argv: &[&str], cg: u64) -> Vec<Finding> {
     if w.tree.get(k(pid)).is_none() {
-        w.run(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid) })));
+        w.run(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid), shares: false })));
     }
     w.run(ev(k(pid), cg, EventKind::Exec(ExecEvent {
         filename: img.path.clone(),
@@ -174,7 +174,7 @@ impl World {
 /// An exec whose argv was cut by the sensor's size cap.
 pub fn exec_truncated(w: &mut World, pid: u32, parent: u32, path: &str, argv: &[&str], cg: u64) -> Vec<Finding> {
     if w.tree.get(k(pid)).is_none() {
-        w.run(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid) })));
+        w.run(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid), shares: false })));
     }
     w.run(ev(k(pid), cg, EventKind::Exec(ExecEvent {
         filename: path.into(),
@@ -191,5 +191,5 @@ pub fn exec_truncated(w: &mut World, pid: u32, parent: u32, path: &str, argv: &[
 /// A watched sensitive file opened by `pid`.
 pub fn open_file(w: &mut World, pid: u32, path: &str, class: &str, write: bool) -> Vec<Finding> {
     let cg = w.tree.get(k(pid)).map_or(USER_CG, |p| p.cgroup_id);
-    w.run(ev(k(pid), cg, EventKind::FileAccess(FileAccessEvent { file: FileKey { dev: 1, ino: 5555, generation: 0, ctime_sec: 0, ctime_nsec: 0, subvol: 0 }, path: path.into(), class: class.into(), write, op: Default::default() })))
+    w.run(ev(k(pid), cg, EventKind::FileAccess(FileAccessEvent { file: FileKey { dev: 1, ino: 5555, generation: 0, ctime_sec: 0, ctime_nsec: 0, subvol: 0 }, path: path.into(), class: class.into(), write, op: Default::default(), denied: false })))
 }

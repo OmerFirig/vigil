@@ -39,6 +39,7 @@ fn critical_events_keep_queue_headroom_and_are_counted_apart() {
         path: String::new(),
         class: String::new(),
         write: false, op: Default::default(),
+        denied: false,
     });
     assert!(is_critical_event(&ex.kind));
     // Tamper travels on the critical ring too (`is_critical` in the common crate).

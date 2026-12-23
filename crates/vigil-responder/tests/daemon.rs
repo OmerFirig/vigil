@@ -525,3 +525,44 @@ fn a_program_stays_off_the_network_until_it_is_undone_also_after_a_new_sensor() 
     assert!(matches!(r.undo("n-1-0"), FromResponder::Undone { error: None, .. }));
     assert_eq!(commands(&seen), ["deny_net", "allow_net"]);
 }
+
+#[test]
+fn vital_processes_are_never_frozen_whoever_asks() {
+    // A core that was taken over must not stop systemd or Vigil itself.
+    let dir = std::env::temp_dir().join(format!("vigil-resp-vital-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cg = FakeCg::default();
+    let mut r = Responder::new(cg.clone(), UndoStore::open(&dir).unwrap()).with_vital(Box::new(|pid| (pid == 1).then(|| "it is PID 1".to_string())));
+    let key = |pid| ProcessKey { pid, start_time_ns: 5 };
+    let exec = |id: &str, action| ToResponder::Execute { action_id: id.into(), case: 7, decision_seq: 1, action, expires_in_secs: None };
+    for (id, a) in [
+        ("a", Action::FreezeProcess { targets: vec![key(50), key(1)], scripts: vec![] }),
+        ("b", Action::FreezeProcess { targets: vec![key(50)], scripts: vec![key(1)] }),
+        ("c", Action::KillProcessTree { targets: vec![key(1)] }),
+    ] {
+        let out = r.handle(exec(id, a));
+        assert!(matches!(&out, Some(FromResponder::Done { undo: None, error: Some(e), .. }) if e.contains("PID 1")), "{out:?}");
+    }
+    assert!(cg.calls.lock().unwrap().is_empty(), "nothing was touched");
+    let out = r.handle(exec("d", Action::FreezeProcess { targets: vec![key(50)], scripts: vec![] }));
+    assert!(matches!(&out, Some(FromResponder::Done { error: None, .. })), "{out:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn vital_is_what_the_system_says() {
+    use vigil_responder::vital::why_vital;
+    let dir = std::env::temp_dir().join(format!("vigil-vital-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (proc, sessions) = (dir.join("proc"), dir.join("sessions"));
+    for (pid, cg) in [(50, "/user.slice/user-1000.slice/session-2.scope"), (60, "/vigil.slice/vigil-core.service"), (61, "/vigil.slice/vigil-responder.service/responder"), (62, "/vigil.slice/vigil-responder.service/quarantine/7"), (63, "/user.slice/evil/vigil-core.service"), (70, "/user.slice/user-1000.slice/session-2.scope")] {
+        std::fs::create_dir_all(proc.join(pid.to_string())).unwrap();
+        std::fs::write(proc.join(pid.to_string()).join("cgroup"), format!("0::{cg}\n")).unwrap();
+    }
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("2"), "UID=1000\nLEADER=70\n").unwrap();
+    let vital = |pid| why_vital(pid, &proc, &sessions).is_some();
+    let got: Vec<u32> = [1, 50, 60, 61, 62, 63, 70, 99].into_iter().filter(|p| vital(*p)).collect();
+    assert_eq!(got, [1, 60, 61, 70], "systemd, Vigil's daemons, the login; not what Vigil froze, nor a cgroup named like Vigil");
+    let _ = std::fs::remove_dir_all(&dir);
+}

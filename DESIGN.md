@@ -294,7 +294,8 @@ All limits are configurable. Hitting a limit is itself logged and reported.
 |---|---|
 | `bprm_committed_creds` (exec), `sched_process_fork`, `sched_process_exit` + `task_free` | Process lifecycle, arguments, parent, cgroup. Exec is not taken from a tracepoint: Linux 7 skips a tracepoint program while the same program is preempted on that CPU |
 | LSM `bprm_check_security` | Program about to run; **can deny instantly** from a verdict map filled by user space (it cannot wait for a scan, see §7.3) |
-| LSM `file_open` (filtered in kernel) | Access to sensitive paths (`~/.ssh`, browser profiles, `/etc/shadow`, persistence paths) |
+| LSM `file_open` (filtered in kernel) | Access to sensitive paths (`~/.ssh`, browser profiles, `/etc/shadow`, persistence paths); **can deny** saved secrets to every program outside a rule's list (phase 3AC) |
+| LSM `bprm_check_security`, `bprm_committed_creds`, `task_alloc` into task storage | What each process executed, and its three parents: `mm->exe_file` can be changed by any user (`PR_SET_MM_MAP` in a user namespace) |
 | LSM `socket_bind`, `socket_listen` | New listeners; **can deny** (see §8) |
 | LSM `socket_connect`, `inet_csk_accept` | Outbound and inbound connections |
 | LSM `task_fix_setuid`, `bprm_committed_creds`, `bprm_creds_for_exec` | The user every thread should have; root without a system call that gives root is a kernel exploit |
@@ -1082,7 +1083,7 @@ Reordered on 2026-12-07: Vigil must defend from the first sub-project, so the mi
 - [x] Rule DSL + 30 baseline rules (the 1A rules are ported to it): typed conditions over exec/connect/bind/listen events checked at load (trust check: exemptions cannot use paths from private mount namespaces), `rules.d` for local rules, `vigil-core --check-config`; 33 rules shipped. Sigma import and time-window rules: later.
 
 **1F — Desktop shield** (design: `2026-12-08-phase-1f-desktop-shield-design.md`; built before the rest of 1D because the likely desktop attack is credential theft)
-- [x] Sensitive files watched in the kernel (`WATCH`/`SEEN` in `lsm/file_open`, keys learned without the ring buffer): browser secrets, SSH keys, keyrings, wallets, cloud tokens (`watch.toml`); `file_access` rules with owner lists; infostealers frozen.
+- [x] Sensitive files watched in the kernel (`WATCH`/`SEEN` in `lsm/file_open`, keys learned without the ring buffer): browser secrets, SSH keys, keyrings, wallets, cloud tokens (`watch.toml`); `file_access` rules with owner lists; infostealers frozen, and since phase 3AC refused in the open itself (`2026-12-23-phase-3ac-refuse-secrets-design.md`).
 - [x] Read-only view socket (group `vigil-view`) and `vigil notify` desktop notifications.
 - [x] Watch walk hardened against symlink swaps (`openat2`, owner check), caps against decoys, transfer tools are not credential owners.
 

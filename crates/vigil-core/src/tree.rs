@@ -6,6 +6,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use vigil_proto::{Event, EventKind, Image, ProcessKey, Verdict};
 
+/// Longest chain of processes sharing memory that is followed.
+const MAX_JOINED: usize = 256;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
     pub key: ProcessKey,
@@ -28,6 +31,8 @@ pub struct Process {
     pub fetched_root: bool,
     /// Has run an exec of its own; before that a child looks like its parent.
     pub execed: bool,
+    /// Uses its parent's memory or descriptor table (until either execs).
+    pub shares: bool,
 }
 
 pub struct ProcessTree {
@@ -92,7 +97,7 @@ impl ProcessTree {
         if !self.procs.contains_key(&key) {
             self.procs.insert(
                 key,
-                Process { key, parent: None, image: None, interpreter: None, argv: Vec::new(), argv_truncated: false, stdio: Default::default(), uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched: false, fetched_root: false, execed: false },
+                Process { key, parent: None, image: None, interpreter: None, argv: Vec::new(), argv_truncated: false, stdio: Default::default(), uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched: false, fetched_root: false, execed: false, shares: false },
             );
             self.index_pid(key);
         }
@@ -142,7 +147,7 @@ impl ProcessTree {
                 if !self.procs.contains_key(&f.child) {
                     self.procs.insert(
                         f.child,
-                        Process { key: f.child, parent: None, image, interpreter, argv, argv_truncated, stdio, uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched, fetched_root: false, execed: false },
+                        Process { key: f.child, parent: None, image, interpreter, argv, argv_truncated, stdio, uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched, fetched_root: false, execed: false, shares: f.shares },
                     );
                     self.index_pid(f.child);
                 }
@@ -154,6 +159,7 @@ impl ProcessTree {
                 p.image = Some(x.image.clone());
                 p.interpreter = x.interpreter.clone();
                 p.execed = true;
+                p.shares = false;
                 p.argv = x.argv.clone();
                 p.argv_truncated = x.argv_truncated;
                 p.stdio = (x.stdin, x.stdout);
@@ -162,6 +168,11 @@ impl ProcessTree {
                 let has_parent = p.parent.is_some();
                 if !has_parent {
                     self.set_parent(key, x.parent);
+                }
+                for c in self.children.get(&key).into_iter().flatten() {
+                    if let Some(c) = self.procs.get_mut(c) {
+                        c.shares = false;
+                    }
                 }
                 self.note_fetched(key);
             }
@@ -227,6 +238,19 @@ impl ProcessTree {
             cur = p.parent;
         }
         out
+    }
+
+    /// The first of the processes that share memory or descriptors with `k`:
+    /// up through the parents while each shares with the next.
+    pub fn joined_root(&self, k: ProcessKey) -> ProcessKey {
+        let mut at = k;
+        for _ in 0..MAX_JOINED {
+            match self.procs.get(&at) {
+                Some(Process { shares: true, parent: Some(p), .. }) if self.procs.contains_key(p) => at = *p,
+                _ => break,
+            }
+        }
+        at
     }
 
     /// Live descendants (traversing through exited intermediates).

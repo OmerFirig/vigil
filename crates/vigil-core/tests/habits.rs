@@ -30,7 +30,7 @@ impl H {
 
     fn exec(&mut self, pid: u32, parent: u32, img: Image) -> Vec<Finding> {
         let cg = self.w.service_cg;
-        self.see(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid) })));
+        self.see(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid), shares: false })));
         self.see(ev(k(pid), cg, EventKind::Exec(ExecEvent { filename: img.path.clone(), image: img, interpreter: None, argv: vec![], argv_truncated: false, parent: k(parent), verdict: Verdict::Allowed, stdin: Default::default(), stdout: Default::default() })))
     }
 

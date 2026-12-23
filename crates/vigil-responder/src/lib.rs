@@ -8,3 +8,4 @@ pub mod nft;
 pub mod pids;
 pub mod quarantine;
 pub mod undo;
+pub mod vital;

@@ -4,7 +4,7 @@
 # through every daemon: in shadow mode, after restarts and after an upgrade.
 . "$(dirname "$0")/lib.sh"
 P=/usr/local/bin/vt-client
-cleanup_net() { rm -f $P; vigil_uninstall; }
+cleanup_net() { rm -f $P /usr/local/bin/vt-loader; vigil_uninstall; }
 trap cleanup_net EXIT
 vigil_install shadow desktop
 real=$(readlink -f "$(command -v curl)"); cp "$real" $P
@@ -39,6 +39,16 @@ wait_until 5 on || fail "still kept off: $(V actions)"
 [[ $(V net) != *"kept off"* ]] || fail "still shown: $(V net)"
 V net block $P >/dev/null; wait_until 5 off || fail "second block"
 V panic-off >/dev/null; wait_until 5 on || fail "panic-off does not lift it"
+# A blocked program cannot free itself by naming another as /proc/self/exe.
+Y=/usr/local/bin/vt-loader; py=$(readlink -f "$(command -v python3)")
+cp "$(readlink -f /lib64/ld-linux-x86-64.so.2)" $Y; chmod 755 $Y
+as_other() { "$Y" "$py" "$(dirname "$0")/fixtures/disguise.py" "$real" "import socket; socket.create_connection(('$me', 7003), 3); print('connected')" 2>&1; }
+got=$(as_other); [[ $got == *"exe is $real"*connected* ]] || fail "the disguise does not work: $got"
+V net block $Y >/dev/null || fail "block of $Y refused"
+y_off() { ! "$Y" "$py" -c "import socket; socket.create_connection(('$me', 7003), 3)" 2>/dev/null; }
+wait_until 5 y_off || fail "$Y not kept off"
+got=$(as_other); [[ $got == *"exe is $real"* && $got != *connected* ]] || fail "disguised, it is on the network: $got"
+V net allow $Y >/dev/null; rm -f $Y
 out=$(V tui --dump network) || fail "no network page: $out"
 grep -q "/" <<<"$out" && grep -qi "network" <<<"$out" || fail "the page is empty: $out"
 pass

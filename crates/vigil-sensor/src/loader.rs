@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use aya::{
     maps::{Array, HashMap, MapData, PerCpuArray, RingBuf},
     programs::{BtfTracePoint, Iter, Lsm},
-    Btf, Ebpf,
+    Btf, Ebpf, EbpfLoader,
 };
 use vigil_ebpf_common::*;
 use vigil_proto::{Event, FileKey, Proto};
@@ -32,6 +32,12 @@ pub(crate) const LISTENERS_PROGRAM: &str = "vigil_listeners";
 /// (program symbol, LSM hook)
 const PROGRAMS: &[(&str, &str)] = &[
     ("vigil_exec", "bprm_check_security"),
+    ("vigil_guard_exec", "bprm_check_security"),
+    ("vigil_guard_commit", "bprm_committed_creds"),
+    ("vigil_guard_fork", "task_alloc"),
+    ("vigil_guard_rename", "inode_rename"),
+    ("vigil_guard_link", "inode_link"),
+    ("vigil_guard_gone", "inode_free_security"),
     ("vigil_file_open", "file_open"),
     ("vigil_inode_rename", "inode_rename"),
     ("vigil_churn_open", "file_open"),
@@ -123,7 +129,8 @@ impl Sensor {
         // SAFETY: plain syscall with a valid pointer.
         unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &rlim) };
 
-        let mut ebpf = Ebpf::load(aya::include_bytes_aligned!(concat!(env!("OUT_DIR"), "/vigil.bpf.o")))
+        // GUARD_WHO is a task storage, which only the kernel side uses.
+        let mut ebpf = EbpfLoader::new().allow_unsupported_maps().load(aya::include_bytes_aligned!(concat!(env!("OUT_DIR"), "/vigil.bpf.o")))
             .context("loading eBPF object")?;
         let btf = Btf::from_sys_fs().context("reading kernel BTF")?;
         // Before any program runs, so every key is complete from the start.

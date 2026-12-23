@@ -97,6 +97,10 @@ struct vigil_btrfs_layout {
 #define VIGIL_WATCH_DIR 1
 #define VIGIL_WATCH_WRITE 2 /* only changes count, not reads */
 #define VIGIL_WATCH_NAMES 4 /* a directory where the names in WATCH_NAMES count */
+#define VIGIL_WATCH_RENAMES 8 /* WATCH_NAMES: reads count, and files renamed there too */
+/* Bits 8 to 11 of the flags: the guard (1 to 15) of files that only some
+ * programs may open; 0: nobody is refused. */
+#define VIGIL_WATCH_GUARD(flags) (((flags) >> 8) & 15)
 #define VIGIL_WATCH_NAME_MAX 64
 #define VIGIL_WATCH_KNOBS 65000 /* class ids: this + index in watch::KNOBS */
 #define VIGIL_WATCH_INPUT 65100 /* /dev/input/event*; the event has the name */
@@ -160,6 +164,32 @@ struct vigil_watch_name {
 struct vigil_watch_value {
 	__u16 class;
 	__u16 flags;
+};
+
+/* A program as the guard knows it: the directory its file is in and the
+ * FNV-1a hash of its name. Not its inode, which every update changes, and
+ * not its path, which a mount namespace can fake. */
+struct vigil_program {
+	struct vigil_watch_key dir;
+	__u64 name;
+};
+
+/* READERS map: what a program may open. Bit g: files of guard g; bit
+ * 16 + g: also the programs it starts, three generations deep. */
+struct vigil_reader {
+	__u64 ino; /* only this very file; 0: whatever has the name */
+	__u32 may;
+	__u32 _pad;
+};
+
+/* GUARD_CTL map. */
+struct vigil_guard_ctl {
+	/* Guards that refuse now, by bit. A class keeps its number, so what
+	 * the maps know stays right when a guard is switched on or off. */
+	__u32 active;
+	__u32 _pad;
+	__u64 loaded_ns; /* CLOCK_BOOTTIME; older processes are not refused: nobody saw them start */
+	__u64 until_ns;  /* CLOCK_MONOTONIC; the guard ends by itself when core no longer renews it */
 };
 
 /* WATCH_IDENT map: the sensor learns a watched file's key synchronously
@@ -252,7 +282,8 @@ struct vigil_exec_record {
 /* VIGIL_KIND_FORK / VIGIL_KIND_EXIT record; process fields are the current task. */
 struct vigil_task_record {
 	__u8 kind;
-	__u8 _pad0[3];
+	__u8 shares; /* fork: one memory or one descriptor table with the parent */
+	__u8 _pad0[2];
 	__u32 tgid;
 	__u32 tid;
 	__u32 uid;
@@ -288,6 +319,9 @@ struct vigil_payload_record {
 	__u8 data[VIGIL_PAYLOAD_MAX];
 };
 
+_Static_assert(sizeof(struct vigil_program) == 32, "vigil_program layout");
+_Static_assert(sizeof(struct vigil_reader) == 16, "vigil_reader layout");
+_Static_assert(sizeof(struct vigil_guard_ctl) == 24, "vigil_guard_ctl layout");
 _Static_assert(sizeof(struct vigil_watch_name) == 88, "vigil_watch_name layout");
 _Static_assert(sizeof(struct vigil_inode_key) == 24, "vigil_inode_key layout");
 _Static_assert(sizeof(struct vigil_file_key) == 32, "vigil_file_key layout");

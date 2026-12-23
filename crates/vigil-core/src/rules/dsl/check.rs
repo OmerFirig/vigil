@@ -41,6 +41,9 @@ pub enum Resp {
     DenyBind,
     /// Block the remote address (connect rules; public TCP peers only).
     BlockRemote,
+    /// Refuse the open in the kernel (file_access rules of the form "this
+    /// class, except these programs"); a freeze comes after the read.
+    Refuse,
     /// Take the executed file into quarantine (exec rules; user-writable
     /// directories only).
     Quarantine,
@@ -194,10 +197,51 @@ pub struct CompiledRule {
     /// Exec rules: also judge processes already running when Vigil starts.
     pub at_start: bool,
     pub cond: Cond,
+    /// What `refuse` needs to know, when it is among the responses.
+    pub refusal: Option<Refusal>,
     /// Set by `disable` / `notify_only` in a later file (the last one wins).
     pub state: RuleState,
     /// The file that set `state`, else the file that defined the rule.
     pub source: String,
+}
+
+/// The condition of a refusing rule, as lists the kernel can look up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub class: String,
+    pub readers: Vec<String>,
+    /// Exempt with everything they start, three generations deep.
+    pub above: Vec<String>,
+}
+
+/// Generations of parents the kernel remembers (`guard_who.above`).
+const GUARD_HOPS: usize = 3;
+
+/// Reads `file.class == "x" and not trusted_exe ~ … [and not
+/// ancestors(3).trusted_exe ~ …]`. Anything else the kernel could not judge
+/// as the rule does.
+fn refusal(c: &Cond) -> Option<Refusal> {
+    fn parts<'a>(c: &'a Cond, out: &mut Vec<&'a Cond>) {
+        match c {
+            Cond::And(v) => v.iter().for_each(|x| parts(x, out)),
+            other => out.push(other),
+        }
+    }
+    let mut all = Vec::new();
+    parts(c, &mut all);
+    let (mut class, mut readers, mut above) = (None, Vec::new(), Vec::new());
+    for p in all {
+        match p {
+            Cond::Test(FieldId::Ev(EField::FileClass), Pred::StrEq(x)) if class.is_none() => class = Some(x.clone()),
+            Cond::Not(n) => match &**n {
+                Cond::Test(FieldId::Proc(Scope::Subject, PField::TrustedExe), Pred::Glob(v)) => readers.extend(v.iter().cloned()),
+                Cond::Test(FieldId::Proc(Scope::Ancestors(GUARD_HOPS), PField::TrustedExe), Pred::Glob(v)) => above.extend(v.iter().cloned()),
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    Some(Refusal { class: class?, readers, above }).filter(|r| !r.readers.is_empty())
 }
 
 /// What the owner's rule files made of a rule.
@@ -642,7 +686,20 @@ impl RuleSet {
                 if d.with_ancestor && !matches_ancestor(&cond) {
                     bail!("{}: with_ancestor needs a condition on an ancestor, the parent or `fetched`", ctx());
                 }
+                let refuses = d.respond.contains(&Resp::Refuse) || d.respond_desktop.as_ref().is_some_and(|r| r.contains(&Resp::Refuse));
+                let refusal = if refuses {
+                    let r = refusal(&cond).filter(|_| d.on == On::FileAccess).with_context(|| {
+                        format!("{}: refuse needs a file_access rule of the form file.class == \"…\" and not trusted_exe ~ @list (also: and not ancestors({GUARD_HOPS}).trusted_exe ~ @list)", ctx())
+                    })?;
+                    if let Some(other) = rules.iter().find(|o| o.refusal.as_ref().is_some_and(|x| x.class == r.class)) {
+                        bail!("{}: rule {} already refuses files of class {}", ctx(), other.id, r.class);
+                    }
+                    Some(r)
+                } else {
+                    None
+                };
                 rules.push(CompiledRule {
+                    refusal,
                     id: Box::leak(d.id.into_boxed_str()),
                     title: (d.title, d.title_tr),
                     on: d.on,

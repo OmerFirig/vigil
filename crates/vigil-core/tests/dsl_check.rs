@@ -291,3 +291,57 @@ fn an_unknown_id_in_the_gui_file_does_not_stop_core() {
     // Other files stay strict: a typo there is an error.
     assert!(shipped_plus(&[("/etc/vigil/rules.d/50-mine.toml", "notify_only = [\"gone\"]")]).is_err());
 }
+
+const GUARD: &str = r#"
+[lists]
+owners = ["/usr/bin/owner", "/usr/lib/x/*"]
+backups = ["/usr/bin/backup"]
+"#;
+
+fn guard(when: &str, respond: &str) -> Result<RuleSet, String> {
+    compile(&[&format!("{GUARD}\n[macros]\nuses = 'exe ~ @owners or exe ~ @backups'\n{}", rule("file_access", when, respond))])
+}
+
+#[test]
+fn refuse_takes_its_readers_from_the_condition() {
+    let s = guard("file.class == \"keys\" and not trusted_exe ~ @owners and not ancestors(3).trusted_exe ~ @owners and not trusted_exe ~ @backups", "\"refuse\", \"freeze\"").unwrap();
+    let r = s.rules()[0].refusal.clone().unwrap();
+    assert_eq!(r.class, "keys");
+    assert_eq!(r.readers, ["/usr/bin/owner", "/usr/lib/x/*", "/usr/bin/backup"]);
+    assert_eq!(r.above, ["/usr/bin/owner", "/usr/lib/x/*"]);
+    let s = guard("file.class == \"keys\" and not trusted_exe ~ @owners", "\"freeze\"").unwrap();
+    assert!(s.rules()[0].refusal.is_none());
+}
+
+#[test]
+fn refuse_only_where_the_kernel_can_judge_like_the_rule() {
+    // The kernel would refuse what the rule lets pass, or the other way round.
+    for when in [
+        "file.class == \"keys\"  and not trusted_exe ~ @owners and uid == 0",
+        "file.class == \"keys\" and not trusted_exe ~ @owners and not ancestors(2).trusted_exe ~ @owners",
+        "file.class == \"keys\" and not trusted_exe ~ @owners and not parent.trusted_exe ~ @owners",
+        "file.class in [\"keys\", \"x\"] and not trusted_exe ~ @owners",
+        "file.class == \"keys\" and not (trusted_exe ~ @owners and service)",
+        "file.class == \"keys\" or not trusted_exe ~ @owners",
+        "not trusted_exe ~ @owners",
+        // Nobody at all could open the file.
+        "file.class == \"keys\"",
+    ] {
+        assert!(guard(when, "\"refuse\"").map(|_| ()).expect_err(when).contains("refuse"), "{when}");
+    }
+    assert!(err("exec", "uid == 0", "\"refuse\"").contains("refuse"));
+}
+
+#[test]
+fn one_class_has_one_refusing_rule() {
+    let two = format!("{}\n{}", rule("file_access", "file.class == \"k\" and not trusted_exe ~ @terminals", "\"refuse\""), rule("file_access", "file.class == \"k\" and not trusted_exe ~ @temp", "\"refuse\"").replace("id = \"r\"", "id = \"s\""));
+    assert!(compile(&[&format!("{LISTS}\n{two}")]).map(|_| ()).expect_err("two").contains("already refuses"));
+}
+
+#[test]
+fn the_shipped_rules_refuse_saved_secrets() {
+    let s = RuleSet::default();
+    let mut v: Vec<(&str, &str, bool)> = s.rules().iter().filter_map(|r| r.refusal.as_ref().map(|g| (r.id, g.class.as_str(), r.respond_desktop.is_some()))).collect();
+    v.sort();
+    assert_eq!(v, [("browser_secrets_read", "browser_secrets", false), ("keyring_read", "keyrings", false), ("ssh_key_read", "ssh_keys", true), ("wallet_read", "wallets", false)]);
+}

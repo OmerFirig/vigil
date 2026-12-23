@@ -79,6 +79,19 @@ if os.fork() == 0:
 os.wait()
 PY
 sleep 1; [[ $(</tmp/vt-orphan) == denied ]] || fail "an orphan: $(</tmp/vt-orphan)"
+# Many at once on one CPU: Linux 7 then skips some runs of a tracepoint
+# program, but no child may come out free.
+cat >/tmp/vt-many.py <<'PY'
+import os, sys
+me, n = sys.argv[1], int(sys.argv[2])
+# The shell is not the program itself: its children have only its mark.
+os.execv("/bin/bash", ["bash", "-c", f"for i in $(seq {n}); do ( echo x >/dev/udp/{me}/7002 && echo open ); done"])
+PY
+chrt -f 10 taskset -c 0 bash -c 'for i in $(seq 1500); do /bin/true; read -t 0.002 <><(:); done' & load=$!
+for w in 1 2 3 4; do taskset -c 0 $P /tmp/vt-many.py "$me" 400 >/tmp/vt-many.$w 2>/dev/null & many[w]=$!; done
+wait "${many[@]}"; kill $load 2>/dev/null
+free=$(cat /tmp/vt-many.? | grep -c open); echo "under load: $free of 1600 children on the network"
+(( free == 0 )) || fail "$free children of a program kept off the network are on it"
 grep -q '"type":"connect".*"port":7001.*"verdict":"denied"' /tmp/net.log || fail "no denied connect event"
 kill -TERM "$pid"; wait "$pid" || fail "sensor exit status"
 $P /tmp/vt-net.py "$me" "$real" | grep -q "^tcp open" || fail "still off the network after the sensor stopped"

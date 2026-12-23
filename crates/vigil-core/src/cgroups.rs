@@ -133,9 +133,11 @@ impl CgroupNames {
         found
     }
 
-    /// PID 1's own cgroup, where systemd runs its generators, or a service.
+    /// PID 1's own cgroup, where systemd runs its generators, or a service,
+    /// Vigil's units among them (not what the responder keeps frozen below).
     pub fn is_init_or_service(path: &str) -> bool {
-        path == "/init.scope" || Self::is_system_service(path)
+        let own = path.strip_prefix("/vigil.slice/").is_some_and(|u| u.starts_with("vigil-") && u.ends_with(".service") && !u.contains('/'));
+        path == "/init.scope" || own || Self::is_system_service(path)
     }
 
     /// A system service started by the init system (`/system.slice/*.service`).
@@ -184,6 +186,16 @@ mod tests {
         assert_eq!(c("/lxc.payload.web-1/system.slice/x.service").as_deref(), Some("lxc web-1"));
         for none in ["/system.slice/docker.service", "/system.slice/docker-short.scope", "/user.slice/lxc.payload.\u{1b}[2J", "/", "/machine.slice/libpod-conmon-ID.scope"] {
             assert_eq!(c(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn vigils_own_units_are_services_what_it_froze_is_not() {
+        for p in ["/vigil.slice/vigil-scan.service", "/vigil.slice/vigil-core.service", "/init.scope", "/system.slice/a.service"] {
+            assert!(CgroupNames::is_init_or_service(p), "{p}");
+        }
+        for p in ["/vigil.slice", "/vigil.slice/evil.service", "/vigil.slice/vigil-responder.service/quarantine/7", "/user.slice/vigil.slice/vigil-scan.service"] {
+            assert!(!CgroupNames::is_init_or_service(p), "{p}");
         }
     }
 }

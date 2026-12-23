@@ -42,7 +42,11 @@ start_bg notify runuser -u $U -- /opt/vigil/bin/vigil notify
 sleep 1
 
 # The infostealer.
-start_bg thief runuser -u $U -- python3 -c "import time; open('$PROFILE_DIR/cookies.sqlite').read(); open('$H/.local/share/keyrings/login.keyring').read(); time.sleep(300)"
+start_bg thief runuser -u $U -- python3 -c "import time
+for f in ('$PROFILE_DIR/cookies.sqlite', '$H/.local/share/keyrings/login.keyring'):
+    try: open(f).read()
+    except PermissionError: pass
+time.sleep(300)"
 wait_until 5 pgrep -u $U -f "time.sleep\(300\)" >/dev/null || fail "thief did not start"
 P=$(pgrep -u $U -f "time.sleep\(300\)" | head -1)
 wait_until 5 quarantined "$P" || fail "the infostealer was not frozen: $(V decisions -n 10)"
@@ -50,7 +54,10 @@ wait_until 5 grep -q "Vigil: high" /tmp/notify.err || fail "no notification: $(c
 
 # I3: a hard link out of the watched directory keeps the inode.
 as_user ln "$H/.local/share/keyrings/login.keyring" "$H/hl"
-start_bg thief2 runuser -u $U -- python3 -c "import time; open('$H/hl').read(); time.sleep(300)"
+start_bg thief2 runuser -u $U -- python3 -c "import time
+try: open('$H/hl').read()
+except PermissionError: pass
+time.sleep(300)"
 wait_until 5 pgrep -u $U -f "open\('$H/hl'\)" >/dev/null || fail "thief2 did not start"
 P2=$(pgrep -u $U -f "open\('$H/hl'\)" | head -1)
 wait_until 5 quarantined "$P2" || fail "reading a hard link of the keyring was not caught: $(V decisions -n 10)"

@@ -71,8 +71,29 @@ pub enum ToSensor {
     /// Subscriber: send a fresh listener snapshot, then an ack.
     Listeners { req: u64 },
     /// Subscriber: watch these sensitive files in every home directory
-    /// (replaces the previous list), then an ack.
-    Watch { req: u64, patterns: Vec<WatchPattern> },
+    /// (replaces the previous list), then an ack. Opens of guarded classes
+    /// are refused to every program that is not on the guard's list, for
+    /// three minutes after the last such message.
+    Watch {
+        req: u64,
+        patterns: Vec<WatchPattern>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guards: Vec<Guard>,
+    },
+}
+
+/// Who may open the files of one watch class (home directories only).
+/// Programs are named by path patterns, `*` within one component.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guard {
+    pub class: String,
+    pub readers: Vec<String>,
+    /// Programs whose children, three generations deep, may open them too.
+    #[serde(default)]
+    pub above: Vec<String>,
+    /// (path, inode number): only that very file.
+    #[serde(default)]
+    pub pinned: Vec<(String, u64)>,
 }
 
 /// A path pattern (`*` within one component): relative to each home

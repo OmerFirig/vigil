@@ -331,7 +331,7 @@ fn reexec_of_own_deleted_binary_is_not_a_finding() {
     snap_as(&mut w, 80, 21, chrome.clone(), &["chrome"], USER_CG, 1000);
     let mut after = chrome;
     after.flags.unlinked = true;
-    w.run(ev(k(80), USER_CG, EventKind::Fork(ForkEvent { child: k(81) })));
+    w.run(ev(k(80), USER_CG, EventKind::Fork(ForkEvent { child: k(81), shares: false })));
     assert!(exec_img(&mut w, 81, 80, after, &["chrome", "--type=gpu-process"], USER_CG).is_empty());
 }
 
@@ -417,7 +417,7 @@ fn a_container_package_managers_scripts_from_memory_only_notify() {
         i
     };
     let mut run = |pid: u32, interp: Option<&str>, argv: &[&str]| {
-        w.run(ev(k(1), USER_CG, EventKind::Fork(ForkEvent { child: k(pid) })));
+        w.run(ev(k(1), USER_CG, EventKind::Fork(ForkEvent { child: k(pid), shares: false })));
         let f = w.run(ev(k(pid), USER_CG, EventKind::Exec(ExecEvent {
             filename: "/proc/self/fd/11".into(),
             image: mem(),

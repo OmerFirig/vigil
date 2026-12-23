@@ -18,7 +18,7 @@ SELinux/AppArmor'un ya da yedeklerin yerini tutmaz.
 
 | Parça | Nasıl çalışır | Görevi |
 |---|---|---|
-| eBPF programları | çekirdekte | BPF LSM kancaları ve tracepoint'ler. Olay bildirir; engel listesindeki exec, çalıştırılabilir eşleme ve bind'ı reddeder; Vigil'e müdahaleyi reddeder |
+| eBPF programları | çekirdekte | BPF LSM kancaları ve tracepoint'ler. Olay bildirir; engel listesindeki exec, çalıştırılabilir eşleme ve bind'ı reddeder; kayıtlı gizli dosyaları sahibi olmayan programlara açtırmaz; Vigil'e müdahaleyi reddeder |
 | `vigil-sensor` | `vigil` kullanıcısı; `CAP_BPF`, `CAP_PERFMON`, `CAP_DAC_READ_SEARCH` | programları yükler, iki halka tamponu (kritik, toplu) okur, izlenen dosya listesini tutar |
 | `vigil-core` | `vigil` kullanıcısı; capability yok, ağ yok, seccomp | süreç ağacı, port tablosu, 98 kural, hakem, karar günlüğü |
 | `vigil-responder` | root | dondurma ve öldürme (cgroup v2), nftables, dosya karantinası, geri alma kayıtları. Tanımlı eylemleri kabul eder; komut ya da betik kabul etmez |
@@ -48,20 +48,55 @@ kullanıcının açtığı cgroup adları, dosya içerikleri, ağdaki adlar.
 | Saldırgan | Vigil bugün ne yapar | Ne kalır |
 |---|---|---|
 | **Uzaktan, bir servis üzerinden** (web shell, reverse shell, indir-çalıştır) | soy ve davranış kuralları; dondurma, öldürme, dosyayı engelleme, portu ya da uzak adresi kapatma | ilk komut çalışır; sunucu sürecinin içinde kalan ve izlenen hiçbir şeye dokunmayan yük görülmez |
-| **Kullanıcı yetkisiyle çalışan zararlı** (infostealer, kötü paket, fidye yazılımı) | tarayıcı, anahtar ve cüzdan dosyalarına ilk erişim, kalıcılık yerleri, belgelerin toplu değiştirilmesi izlenir | tetikleyen okuma çoktan başarılıdır, yalnızca sonrası durdurulur; fidye yazılımı donmadan yaklaşık 20 dosya kaybolur; X11 tuş kaydı görülmez |
+| **Kullanıcı yetkisiyle çalışan zararlı** (infostealer, kötü paket, fidye yazılımı) | tarayıcı sırları, anahtarlıklar ve cüzdanlar sahibi olmayan her programa kapalıdır; kalıcılık yerleri ve belgelerin toplu değiştirilmesi izlenir | okuma izni olan bir program kötüye kullanılabilir (aşağıya bakın); masaüstünde SSH anahtarları ve bulut jetonları yalnızca bildirilir; fidye yazılımı donmadan yaklaşık 20 dosya kaybolur; X11 tuş kaydı görülmez |
 | **Root olmak isteyen yerel kullanıcı** | root veren bir sistem çağrısı olmadan root olan süreç dondurulur | sonrasında hiç program başlatmayan açık görülmez |
 | **Vigil'e saldıran yerel kullanıcı** | süreç ve kullanıcı başına olay bütçesi, ayrılmış halka tampon, sınırlı kuyruklar, sokette kullanıcı başına sınır | kalabalık CPU'da Linux 7 bazı fork olaylarını atlar (ölçülen en çok yaklaşık %1); başkasına karşı yanlış müdahale tetikletmek hakemle sınırlıdır, imkânsız değildir |
 | **Root, çekirdek kodu olmadan** | sinyaller, ptrace, Vigil'in BPF nesnelerine erişim ve cgroup'larına yazma reddedilir | `systemctl stop` bilerek çalışır; Vigil'in dosyalarındaki değişiklik bildirilir, **engellenmez**; `vigil.disable=1` ile yeniden başlatma işe yarar ve ancak Vigil yeniden çalışırsa sonradan bildirilir |
 | **Çekirdek denetimi** | olağan dışı yerden modül ve BPF yüklemeleri bildirilir | Vigil yenilir. Kapsam dışı |
 
+## Her müdahale neyi garanti eder
+
+Yalnızca uygulama modunda. "Önce": çekirdek cevabı sistem çağrısının içinde
+verir. "Sonra": müdahaleyi tetikleyen çağrı başarılı olmuştur.
+
+| Müdahale | Ne zaman | Neyi garanti eder | Neyi etmez |
+|---|---|---|---|
+| **Kayıtlı sırrı açtırmama** (tarayıcı sırları, anahtarlıklar, cüzdanlar; sunucuda SSH anahtarları) | önce, `file_open` | kuralın listesinde olmayan program dosya tanıtıcısı alamaz; ortak tanıtıcı tablosu, soket ya da pipe ile aktaracak bir şeyi olmaz. Her denemede, sabit bağlarda, taşınan ve yenisiyle değiştirilen dosyalarda geçerlidir | listedeki programın kötüye kullanılması (eklentileri, `LD_PRELOAD`, uzaktan hata ayıklama, kopyalayıcı olarak `rsync`); sensörden eski süreçler; Vigil'in henüz bilmediği dosyalar (yeni profil: en çok 60 sn; Vigil başlamadan taşınanlar); alt birimin sahibinin aldığı btrfs anlık görüntüsü; listedeki bir programın başka yere yaptığı kopya |
+| **Exec, çalıştırılabilir eşleme, bind reddi** | önce, ama yalnızca listede olan için | aynı dosya (inode) bir daha çalışmaz, aynı port bir daha açılmaz | ilk çalışma. Değiştirilmiş kopya başka dosyadır |
+| **Exec kapısı** (isteğe bağlı) | önce, en çok 200 ms | hash listesindeki dosya başlamaz | süresinde cevap yoksa izin verir; yorumlayıcıya verilen betikler |
+| **Müdahaleyi reddetme** | önce | Vigil'e karşı sinyal, ptrace, `bpf()` ve cgroup yazmaları başarısız olur | systemd, disk ya da yeniden başlatma üzerinden root |
+| **Dondurma** | sonra; tek CPU'da yaklaşık 10 ms | aşağıdaki birim durur ve çözülebilir | önceden yaptığı, gönderdiği ya da aktardığı şeyler |
+| **Öldürme** | dondurmadan sonra | aynı birim yok olur. Geri alınamaz | aynısı |
+| **Port ya da adres kapatma** | sonra | porta yeni TCP bağlantısı, adresle trafik olmaz | önce gönderilenler; adres engeli 60 dakika sonra biter |
+| **Dosya karantinası** | sonra | dosya yerinden alınır, geri koymak için kayıt tutulur | kopyalar |
+
+**Kapsama birimi** (dondurma, öldürme): süreç, bütün alt süreçleri, belleğini ya
+da dosya tanıtıcı tablosunu paylaşan süreçler (`CLONE_VM`, `CLONE_FILES`) ve
+onların alt süreçleri; sırlarda ayrıca üstündeki kabuk betikleri. Hiçbir şey
+paylaşmayan ebeveyn ve tanıtıcı ya da veri almış başka bir süreç dahil
+**değildir**: oturumun kendisi ya da bir sunucu olabilir. Sırların yalnızca
+dondurmayla karşılanmayıp baştan reddedilmesinin nedeni budur.
+
+**TOCTOU.** Kararlar çekirdeğin çözdüğü değerlerle verilir (inode, dizin girdisi,
+soket adresi), kullanıcı belleğinden okunan sistem çağrısı argümanlarıyla değil.
+Süreç, çalıştırdığı dosyayla değerlendirilir ve bu exec anında kaydedilir;
+kullanıcının değiştirebildiği `/proc/<pid>/exe` kullanılmaz. Kalan boşluk, olay
+ile "sonra" gelen müdahale arasında ve kullanıcı alanının dakikada bir yenilediği
+listelerdedir.
+
+Core istemeyi bırakırsa sırların reddi üç dakika sonra kendiliğinden biter.
+`vigil mode shadow` ya da `vigil panic-off` hemen kaldırır.
+
 ## Vigil'in bir parçası ele geçirilirse
 
 - **Core** en düşmanca veriyi işler. Capability'si yoktur ama responder'a emir
   verir. Responder bazı şeyleri kendisi yeniden denetler (karantinaya alınan
-  dosyanın yeri, DNS sunucusu ve ağ geçidinin engellenmemesi). Dondurma ve
-  öldürmede korunan süreçleri yeniden **denetlemez**; bu denetim yalnızca
-  core'daki hakemdedir. Ele geçirilmiş core herhangi bir süreci dondurabilir ya
-  da öldürebilir: hizmet engelleme. Oradan root olarak kod çalıştırmaya giden
+  dosyanın yeri, DNS sunucusu ve ağ geçidinin engellenmemesi; PID 1'in,
+  Vigil servislerinin ve oturumun ilk sürecinin dondurulmaması ve
+  öldürülmemesi). Görüntü sunucuları ve `protected.toml` yolları gibi daha geniş
+  koruma yalnızca core'daki hakemdedir. Ele geçirilmiş core çoğu süreci hâlâ
+  dondurabilir ya da öldürebilir, ev dizinlerindeki dosyaları da sensöre
+  reddettirebilir: hizmet engelleme. Oradan root olarak kod çalıştırmaya giden
   bir yol bilmiyorum.
 - **Sensör** BPF programı yükleyebilir ve her dosyayı okuyabilir. Root'a eşit
   sayın. Ayrıca `vigil` uid'sini core ile paylaşır; yalnızca uid'ye bakan
@@ -83,7 +118,7 @@ mesajlarına bir hash ekler).
 ## Eldeki kanıt
 
 Debian 12/13, Ubuntu 24.04, Fedora 45 ve Arch'ta, 6.1'den 7.x'e çekirdeklerde
-836 host testi ve 86 VM betiği. VM'de program başlatma yaklaşık 30-45 µs uzar;
+857 host testi ve 87 VM betiği. VM'de program başlatma yaklaşık 30-45 µs uzar;
 boştaki servisler toplam bir CPU'nun yaklaşık %1'ini ve 140-160 MiB bellek
 kullanır (son düzeltmelerden kısa süre önce ölçüldü). Ölçülmüş yanlış alarm
 oranı, gerçek zararlı aileleriyle test ve başka araçlarla karşılaştırma yok.
@@ -98,8 +133,8 @@ oranı, gerçek zararlı aileleriyle test ve başka araçlarla karşılaştırma
 2. **Vigil'e karşı root.** Sinyal, ptrace, `bpf()` ve cgroup yazmaları
    reddedilirken root'un sensörü systemd ve çekirdek modülü olmadan susturmasının
    en kolay yolu nedir?
-3. **Core/responder sınırı.** Koruma denetimini responder'da tekrarlamaya ve
-   sensöre ayrı uid vermeye değer mi, yoksa core ele geçirildiyse zaten her şey
+3. **Core/responder sınırı.** Responder koruma denetiminin yalnızca küçük bir
+   bölümünü tekrarlar. Tamamını tekrarlamaya ve sensöre ayrı uid vermeye değer mi, yoksa core ele geçirildiyse zaten her şey
    bitmiş midir?
 4. **Müdahalenin silah olması.** Vigil'e, kurbanın ihtiyaç duyduğu bir şeyi
    nasıl dondurtur ya da engelletirdiniz?

@@ -405,11 +405,11 @@ fn handle_line(
                 Role::Commander => clients[i].role = Some(Role::Commander),
             }
         }
-        ToSensor::Watch { req, patterns } => {
+        ToSensor::Watch { req, patterns, guards } => {
             let error = if clients[i].role == Some(Role::Subscriber) {
                 // The watch thread walks the homes; a slow or hanging
                 // filesystem there must not stall this loop.
-                watcher.request(patterns).err().map(|e| format!("{e:#}"))
+                watcher.request(patterns, guards).err().map(|e| format!("{e:#}"))
             } else {
                 Some("not a subscriber".into())
             };

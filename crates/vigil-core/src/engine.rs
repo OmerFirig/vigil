@@ -347,6 +347,32 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Which files the kernel must refuse to whom, by the rules that say
+    /// `refuse`: nothing in shadow mode or below the ceiling `contain`.
+    pub fn guards(&self) -> Vec<vigil_proto::ipc::Guard> {
+        use crate::rules::dsl::check::{Resp, RuleState};
+        if self.mode != Mode::Enforce || self.cfg.ceiling < Level::Contain {
+            return Vec::new();
+        }
+        let desktop = self.cfg.profile == crate::module::Profile::Desktop;
+        let mut out = Vec::new();
+        for r in self.cfg.rules.rules().iter().filter(|r| r.state == RuleState::Default) {
+            let Some(g) = &r.refusal else { continue };
+            if !r.respond_desktop.as_ref().filter(|_| desktop).unwrap_or(&r.respond).contains(&Resp::Refuse) {
+                continue;
+            }
+            let mut g = vigil_proto::ipc::Guard { class: g.class.clone(), readers: g.readers.clone(), above: g.above.clone(), pinned: Vec::new() };
+            for e in self.exceptions.list().iter().filter(|e| e.rule == r.id) {
+                match e.file {
+                    Some((_, ino, _)) => g.pinned.push((e.exe.clone(), ino)),
+                    None => g.readers.push(e.exe.clone()),
+                }
+            }
+            out.push(g);
+        }
+        out
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -519,6 +545,10 @@ impl Engine {
                 self.recorder = None;
             }
         }
+        let refused = match &ev.kind {
+            EventKind::FileAccess(f) if f.denied => Some(f.path.clone()),
+            _ => None,
+        };
         let live = !matches!(ev.kind, EventKind::Snapshot(_) | EventKind::Listener(_));
         if let EventKind::FileAccess(f) = &ev.kind {
             if f.write && matches!(f.class.as_str(), "system_start" | "privileges" | "ssh_access" | "user_start") {
@@ -542,6 +572,14 @@ impl Engine {
             findings.extend(self.habits.on_event(&ev, &mut ctx, managers, unix_now()));
         }
         let key = ev.process.key();
+        // The kernel's lists are up to a minute older than the rules.
+        if let Some(path) = refused {
+            let img = self.tree.get(key).and_then(|p| p.image.clone());
+            let refuses = |f: &Finding| self.cfg.rules.rules().iter().any(|r| r.id == f.rule_id && r.refusal.is_some()) && !img.as_ref().is_some_and(|i| self.exceptions.matching(f.rule_id, i).is_some());
+            if !findings.iter().any(refuses) {
+                self.alarm("refused_by_mistake", format!("{}, {path}", img.map_or("?".into(), |i| i.path)));
+            }
+        }
         // A process already known with the same image was judged live (or
         // at an earlier start): a re-sent snapshot does not judge it again.
         let seen = match &ev.kind {

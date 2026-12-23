@@ -65,6 +65,27 @@ struct {
 	__type(value, __u32);
 } NET_ON SEC(".maps");
 
+/* What each task executed, and what follows from it for the tasks it starts.
+ * Written by LSM programs only: the kernel can skip the others. */
+struct ran {
+	struct vigil_program program;
+	__u64 ino;
+};
+
+struct guard_who {
+	struct ran self;
+	struct ran above[3]; /* the programs of its parent and the two before */
+	struct vigil_inode_key net; /* kept off the network by this entry of DENY_NET (ino 0: none) */
+	__u64 old;	     /* descends, without an exec, from a process older than the sensor */
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, struct guard_who);
+} GUARD_WHO SEC(".maps");
+
 /* Processes started by such a program, by tgid: the entry they inherit. It
  * counts while that entry exists, so lifting one needs no search here. */
 struct net_mark {
@@ -1101,6 +1122,7 @@ static __always_inline int net_off(struct task_struct *t, struct vigil_inode_key
 	__u32 zero = 0, tgid;
 	__u32 *on = bpf_map_lookup_elem(&NET_ON, &zero);
 	struct net_mark *m;
+	struct guard_who *w;
 	struct inode *exe;
 
 	if (!on || !*on)
@@ -1109,6 +1131,12 @@ static __always_inline int net_off(struct task_struct *t, struct vigil_inode_key
 	m = bpf_map_lookup_elem(&NET_MARK, &tgid);
 	if (m && m->start_ns == BPF_CORE_READ(t, group_leader, start_boottime)) {
 		*rule = m->rule;
+		if (bpf_map_lookup_elem(&DENY_NET, rule))
+			return 1;
+	}
+	w = bpf_task_storage_get(&GUARD_WHO, t, 0, 0);
+	if (w && w->net.ino) {
+		*rule = w->net;
 		if (bpf_map_lookup_elem(&DENY_NET, rule))
 			return 1;
 	}
@@ -1158,6 +1186,8 @@ static __always_inline void fork_done(struct task_struct *parent, struct task_st
 	}
 	task_header(r, VIGIL_KIND_FORK);
 	r->child_tgid = BPF_CORE_READ(child, tgid);
+	r->shares = BPF_CORE_READ(child, files) == BPF_CORE_READ(parent, files) ||
+		    (BPF_CORE_READ(parent, mm) && BPF_CORE_READ(child, mm) == BPF_CORE_READ(parent, mm));
 	r->child_start_ns = BPF_CORE_READ(child, start_boottime);
 	bpf_ringbuf_submit(r, 0);
 }
@@ -1376,15 +1406,250 @@ static __always_inline struct vigil_watch_value *watched_child(struct inode *dir
 		*in_dir = 1;
 		return w;
 	}
-	if (!write || !(w->flags & VIGIL_WATCH_NAMES))
+	if (!(w->flags & VIGIL_WATCH_NAMES))
 		return 0;
 	if (bpf_probe_read_kernel_str(n.name, sizeof(n.name), BPF_CORE_READ(d, d_name.name)) <= 0)
 		return 0;
-	return bpf_map_lookup_elem(&WATCH_NAMES, &n);
+	w = bpf_map_lookup_elem(&WATCH_NAMES, &n);
+	return w && (w->flags & VIGIL_WATCH_WRITE) && !write ? 0 : w;
+}
+
+/* ---- Who may open saved secrets -------------------------------------------
+ *
+ * A freeze comes after the open: until then the program, and everybody it
+ * hands the descriptor or the contents to, has read the file. Files with a
+ * guard are therefore refused in the open itself, to every program that is
+ * not on the guard's list. A process is judged by what it executed, noted at
+ * that moment: mm->exe_file can be changed later (PR_SET_MM_MAP, by any user
+ * in a user namespace of their own). */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 4096); /* watch::MAX_READERS */
+	__type(key, struct vigil_program);
+	__type(value, struct vigil_reader);
+} READERS SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct vigil_guard_ctl);
+} GUARD_CTL SEC(".maps");
+
+/* The file an exec began with (a script, not its interpreter), by the
+ * linux_binprm pointer. */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 8192);
+	__type(key, __u64);
+	__type(value, struct ran);
+} GUARD_EXEC SEC(".maps");
+
+static __always_inline void program_of(struct file *file, struct ran *r)
+{
+	struct dentry *d = BPF_CORE_READ(file, f_path.dentry);
+	char name[VIGIL_WATCH_NAME_MAX] = {};
+	__u64 h = 0xcbf29ce484222325ULL;
+	int i;
+
+	watch_key(BPF_CORE_READ(d, d_parent, d_inode), &r->program.dir);
+	r->ino = BPF_CORE_READ(file, f_inode, i_ino);
+	bpf_probe_read_kernel_str(name, sizeof(name), BPF_CORE_READ(d, d_name.name));
+	for (i = 0; i < VIGIL_WATCH_NAME_MAX; i++) {
+		if (!name[i])
+			break;
+		h = (h ^ (__u8)name[i]) * 0x100000001b3ULL;
+	}
+	r->program.name = h;
+}
+
+SEC("lsm/bprm_check_security")
+int BPF_PROG(vigil_guard_exec, struct linux_binprm *bprm, int ret)
+{
+	__u64 key = (__u64)bprm;
+	struct ran r = {};
+
+	/* The first step of an exec; see exec_check. */
+	if (ret || BPF_CORE_READ(bprm, interp) != BPF_CORE_READ(bprm, filename))
+		return ret;
+	program_of(BPF_CORE_READ(bprm, file), &r);
+	bpf_map_update_elem(&GUARD_EXEC, &key, &r, BPF_ANY);
+	return 0;
+}
+
+SEC("lsm/bprm_committed_creds")
+void BPF_PROG(vigil_guard_commit, struct linux_binprm *bprm)
+{
+	struct guard_who *w = bpf_task_storage_get(&GUARD_WHO, bpf_get_current_task_btf(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	__u64 key = (__u64)bprm;
+	struct ran *r = bpf_map_lookup_elem(&GUARD_EXEC, &key);
+	struct task_struct *t = bpf_get_current_task_btf();
+	struct vigil_inode_key rule = {};
+
+	/* What was executed decides here too, not what exe_file says later. */
+	if (net_off(t, &rule))
+		net_mark(t, &rule);
+	if (w) {
+		w->old = 0;
+		if (r)
+			w->self = *r;
+		else
+			program_of(BPF_CORE_READ(bprm, file), &w->self);
+	}
+	bpf_map_delete_elem(&GUARD_EXEC, &key);
+}
+
+/* Started before the sensor looked? */
+static __always_inline int older_than_guard(struct task_struct *t)
+{
+	__u32 zero = 0;
+	struct vigil_guard_ctl *c = bpf_map_lookup_elem(&GUARD_CTL, &zero);
+
+	return !c || !c->loaded_ns || BPF_CORE_READ(t, group_leader, start_boottime) < c->loaded_ns;
+}
+
+#define CLONE_THREAD_ 0x10000
+
+/* Not the fork tracepoint: the kernel can skip its programs. */
+SEC("lsm/task_alloc")
+int BPF_PROG(vigil_guard_fork, struct task_struct *task, unsigned long clone_flags, int ret)
+{
+	struct task_struct *cur = bpf_get_current_task_btf();
+	struct guard_who *mine, *its;
+	struct vigil_inode_key rule = {};
+
+	if (ret)
+		return ret;
+	mine = bpf_task_storage_get(&GUARD_WHO, cur, 0, 0);
+	if (!mine && !older_than_guard(cur))
+		return 0;
+	its = bpf_task_storage_get(&GUARD_WHO, task, 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!its)
+		return 0;
+	if (net_off(cur, &rule))
+		its->net = rule;
+	if (!mine) {
+		its->old = 1;
+		return 0;
+	}
+	its->old = mine->old;
+	its->self = mine->self;
+	if (clone_flags & CLONE_THREAD_) {
+		its->above[0] = mine->above[0];
+		its->above[1] = mine->above[1];
+		its->above[2] = mine->above[2];
+	} else {
+		its->above[0] = mine->self;
+		its->above[1] = mine->above[0];
+		its->above[2] = mine->above[1];
+	}
+	return 0;
+}
+
+static __always_inline int may_open(struct ran *r, __u32 bit)
+{
+	struct vigil_reader *v = bpf_map_lookup_elem(&READERS, &r->program);
+
+	return v && (v->may & bit) && (!v->ino || v->ino == r->ino);
+}
+
+#define PF_KTHREAD_ 0x200000
+
+/* Must the current process not open a file of guard `g`? */
+static __always_inline int guard_refuses(__u32 g)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+	__u32 zero = 0, tgid = bpf_get_current_pid_tgid() >> 32;
+	struct vigil_guard_ctl *c = bpf_map_lookup_elem(&GUARD_CTL, &zero);
+	struct guard_who *w;
+
+	if (!g || !c || !(c->active & (1u << (g & 15))) || !c->loaded_ns || bpf_ktime_get_ns() > c->until_ns)
+		return 0;
+	if (tgid == 1 || (BPF_CORE_READ(t, flags) & PF_KTHREAD_) || bpf_map_lookup_elem(&PROTECT, &tgid))
+		return 0;
+	w = bpf_task_storage_get(&GUARD_WHO, t, 0, 0);
+	if (!w)
+		return !older_than_guard(t);
+	if (w->old || may_open(&w->self, 1u << g))
+		return 0;
+	return !(may_open(&w->above[0], 1u << (16 + g)) || may_open(&w->above[1], 1u << (16 + g)) || may_open(&w->above[2], 1u << (16 + g)));
+}
+
+/* Files that came to a guarded name or directory, or left it, by inode: a
+ * hard link, a rename or a move of a directory above must not free them.
+ * `flags`: the guard, and VIGIL_WATCH_DIR when the event needs the name. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 16384);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, struct vigil_watch_key);
+	__type(value, struct vigil_watch_value);
+} MOVED SEC(".maps");
+
+static __always_inline long guard_note(struct inode *i, struct vigil_watch_value *w, int in_dir)
+{
+	struct vigil_watch_key k = {};
+	struct vigil_watch_value v = {
+		.class = w->class,
+		.flags = (w->flags & 0x0f00) | (in_dir ? VIGIL_WATCH_DIR : 0),
+	};
+
+	watch_key(i, &k);
+	return bpf_map_update_elem(&MOVED, &k, &v, BPF_ANY);
+}
+
+/* `old` (in `old_dir`) becomes `new`, or `new` as well, in `new_dir`. */
+static __always_inline int guard_moved(struct inode *old_dir, struct dentry *old, struct inode *new_dir, struct dentry *new)
+{
+	struct inode *i = BPF_CORE_READ(old, d_inode);
+	struct vigil_watch_value *w;
+	__u16 in_dir = 0;
+
+	/* A directory is watched itself; user space keeps it. */
+	if (!i || (BPF_CORE_READ(i, i_mode) & 0170000) == 0040000)
+		return 0;
+	w = watched_child(old_dir, old, 0, &in_dir);
+	if (w && VIGIL_WATCH_GUARD(w->flags))
+		return guard_note(i, w, in_dir) && guard_refuses(VIGIL_WATCH_GUARD(w->flags)) ? -EACCES : 0;
+	in_dir = 0;
+	w = watched_child(new_dir, new, 0, &in_dir);
+	if (w && VIGIL_WATCH_GUARD(w->flags))
+		guard_note(i, w, in_dir);
+	return 0;
+}
+
+SEC("lsm/inode_rename")
+int BPF_PROG(vigil_guard_rename, struct inode *old_dir, struct dentry *old_dentry, struct inode *new_dir,
+	     struct dentry *new_dentry, int ret)
+{
+	return ret ? ret : guard_moved(old_dir, old_dentry, new_dir, new_dentry);
+}
+
+SEC("lsm/inode_link")
+int BPF_PROG(vigil_guard_link, struct dentry *old_dentry, struct inode *dir, struct dentry *new_dentry, int ret)
+{
+	return ret ? ret : guard_moved(BPF_CORE_READ(old_dentry, d_parent, d_inode), old_dentry, dir, new_dentry);
+}
+
+/* The inode ends, and not only its place in the cache: the last name and the
+ * last descriptor are gone. */
+SEC("lsm/inode_free_security")
+void BPF_PROG(vigil_guard_gone, struct inode *inode)
+{
+	struct vigil_watch_key k = {};
+	struct vigil_watch_value *w;
+
+	if (BPF_CORE_READ(inode, i_nlink))
+		return;
+	watch_key(inode, &k);
+	bpf_map_delete_elem(&MOVED, &k);
+	w = bpf_map_lookup_elem(&WATCH, &k);
+	if (w && VIGIL_WATCH_GUARD(w->flags))
+		bpf_map_delete_elem(&WATCH, &k);
 }
 
 /* One event for the first open of `file` by each process. */
-static __always_inline void report_open(struct file *file, struct vigil_watch_key *k, __u16 class, __u16 dir)
+static __always_inline void report_open(struct file *file, struct vigil_watch_key *k, __u16 class, __u16 dir, int refused)
 {
 	struct vigil_seen_key sk = {};
 	struct task_struct *t = bpf_get_current_task_btf();
@@ -1408,6 +1673,8 @@ static __always_inline void report_open(struct file *file, struct vigil_watch_ke
 	e->port = class;
 	e->proto = BPF_CORE_READ(file, f_flags) & 3; /* O_ACCMODE */
 	e->family = dir;
+	if (refused)
+		e->verdict = VIGIL_VERDICT_DENIED;
 	if (class == VIGIL_WATCH_DISK)
 		e->file.dev = BPF_CORE_READ(file, f_inode, i_rdev); /* which disk, not which node */
 	if (dir)
@@ -1465,25 +1732,26 @@ static __always_inline __u16 spy_device(struct inode *inode, int write)
 }
 
 /* Reports the first open of a watched file (or of a direct child of a
- * watched directory) by each process. */
-static __always_inline void watch_check(struct file *file)
+ * watched directory) by each process. True: refuse it, every time. */
+static __always_inline int watch_check(struct file *file)
 {
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
 	int write = !!(BPF_CORE_READ(file, f_mode) & 2 /* FMODE_WRITE */), knob;
 	struct vigil_watch_key k = {};
 	struct vigil_watch_value *w;
 	__u16 dir = 0, device = spy_device(inode, write);
+	int refused;
 
 	watch_key(inode, &k);
 	if (device) {
-		report_open(file, &k, device, 1);
-		return;
+		report_open(file, &k, device, 1, 0);
+		return 0;
 	}
 	if (write) {
 		knob = kernel_knob(file);
 		if (knob) {
-			report_open(file, &k, VIGIL_WATCH_KNOBS + knob - 1, 0);
-			return;
+			report_open(file, &k, VIGIL_WATCH_KNOBS + knob - 1, 0, 0);
+			return 0;
 		}
 	}
 	w = bpf_map_lookup_elem(&WATCH, &k);
@@ -1496,10 +1764,23 @@ static __always_inline void watch_check(struct file *file)
 		struct dentry *d = BPF_CORE_READ(file, f_path.dentry);
 
 		w = watched_child(BPF_CORE_READ(d, d_parent, d_inode), d, write, &dir);
+		if (!w) {
+			w = bpf_map_lookup_elem(&MOVED, &k);
+			dir = w && (w->flags & VIGIL_WATCH_DIR);
+		}
 		if (!w)
-			return;
+			return 0;
 	}
-	report_open(file, &k, w->class, dir);
+	refused = guard_refuses(VIGIL_WATCH_GUARD(w->flags));
+	/* Who makes the file (a backup unpacked) learns nothing from it. */
+	if (VIGIL_WATCH_GUARD(w->flags) && (BPF_CORE_READ(file, f_mode) & 0x100000 /* FMODE_CREATED */)) {
+		guard_note(inode, w, dir);
+		if (!(w->flags & VIGIL_WATCH_RENAMES))
+			return 0;
+		refused = 0;
+	}
+	report_open(file, &k, w->class, dir, refused);
+	return refused;
 }
 
 /* Ransomware (spec 3B): files a process reads and then destroys. */
@@ -1755,6 +2036,7 @@ static __always_inline int in_own_unit(__u64 slice)
 }
 
 #define PF_FORKNOEXEC_ 0x40
+#define SYSTEMD_EXECUTOR 0x0b2b08f04ac05482ULL /* program_of()'s hash of that name */
 
 /* A child of systemd that enters the cgroup of its service by itself: before
  * version 254 still with systemd's code, in version 255 as the program
@@ -1762,7 +2044,9 @@ static __always_inline int in_own_unit(__u64 slice)
 static __always_inline int systemd_child(void)
 {
 	struct task_struct *t = bpf_get_current_task_btf(), *up = BPF_CORE_READ(t, real_parent);
+	struct vigil_watch_key dir = {};
 	struct dentry *mine, *its;
+	struct guard_who *w;
 	char name[17] = {};
 
 	if (BPF_CORE_READ(up, tgid) != 1)
@@ -1773,6 +2057,12 @@ static __always_inline int systemd_child(void)
 		return (BPF_CORE_READ(t, flags) & PF_FORKNOEXEC_) != 0;
 	if (!mine || !its || BPF_CORE_READ(mine, d_parent) != BPF_CORE_READ(its, d_parent))
 		return 0;
+	/* Any service can change its exe_file; what it executed was noted. */
+	w = bpf_task_storage_get(&GUARD_WHO, t, 0, 0);
+	if (w && !w->old) {
+		watch_key(BPF_CORE_READ(its, d_parent, d_inode), &dir);
+		return w->self.program.name == SYSTEMD_EXECUTOR && w->self.program.dir.ino == dir.ino && w->self.program.dir.dev == dir.dev;
+	}
 	return bpf_probe_read_kernel_str(name, sizeof(name), BPF_CORE_READ(mine, d_name.name)) == 17 &&
 	       !__builtin_memcmp(name, "systemd-executor", 16);
 }
@@ -1970,6 +2260,8 @@ static __always_inline void watch_change(struct inode *dir, struct dentry *d, st
 	__u16 in_dir = 0;
 
 	w = watched_child(dir, d, 1, &in_dir);
+	if (w && !in_dir && !(w->flags & (VIGIL_WATCH_WRITE | VIGIL_WATCH_RENAMES)))
+		w = 0; /* only its reads count */
 	if (!w) {
 		/* Renamed over a watched file whose name is not listed. */
 		struct inode *target = BPF_CORE_READ(d, d_inode);
@@ -2066,9 +2358,7 @@ int BPF_PROG(vigil_file_open, struct file *file, int ret)
 		bpf_ringbuf_submit(e, 0);
 		return 0;
 	}
-	watch_check(file);
-	/* Reports only: never denies in this phase. */
-	return 0;
+	return watch_check(file) ? -EACCES : 0;
 }
 
 #define AF_UNSPEC 0

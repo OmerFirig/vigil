@@ -84,6 +84,7 @@ pub fn render_event(e: &Event) -> String {
 pub fn file_verb(f: &vigil_proto::FileAccessEvent) -> &'static str {
     use vigil_proto::FileOp;
     match f.op {
+        _ if f.denied => "was refused",
         FileOp::Open if f.write => "writes",
         FileOp::Open => "reads",
         FileOp::Rename => "renames a file to",

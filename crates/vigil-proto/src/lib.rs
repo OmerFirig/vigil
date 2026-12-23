@@ -202,6 +202,10 @@ pub struct NetEvent {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct ForkEvent {
     pub child: ProcessKey,
+    /// Parent and child use one memory or one descriptor table: what one
+    /// opens, the other has.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shares: bool,
 }
 
 /// A watched sensitive file (credentials, keys, browser secrets) was opened;
@@ -218,6 +222,9 @@ pub struct FileAccessEvent {
     pub write: bool,
     #[serde(default, skip_serializing_if = "FileOp::is_open")]
     pub op: FileOp,
+    /// The kernel refused the open: nothing was read or written.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub denied: bool,
 }
 
 /// How a process reached a watched file.

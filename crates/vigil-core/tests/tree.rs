@@ -25,7 +25,7 @@ fn image(path: &str) -> Image {
 }
 
 fn fork(parent: ProcessKey, child: ProcessKey, t: u64) -> Event {
-    ev(parent, t, EventKind::Fork(ForkEvent { child }))
+    ev(parent, t, EventKind::Fork(ForkEvent { child, shares: false }))
 }
 
 fn exec(p: ProcessKey, parent: ProcessKey, path: &str, t: u64) -> Event {
@@ -201,4 +201,46 @@ fn recent_events_bounded() {
     let last: Vec<u64> = r.last(10).iter().map(|e| e.boot_ns).collect();
     assert_eq!(last, vec![2, 3, 4]);
     assert_eq!(r.last(1)[0].boot_ns, 4);
+}
+
+fn shared(parent: ProcessKey, child: ProcessKey, t: u64) -> Event {
+    ev(parent, t, EventKind::Fork(ForkEvent { child, shares: true }))
+}
+
+#[test]
+fn processes_with_one_memory_or_descriptor_table_belong_together() {
+    let mut t = tree();
+    let (sh, p, c, g) = (k(9, 1), k(10, 2), k(11, 3), k(12, 4));
+    t.apply(&snapshot(sh, k(1, 0), "/usr/bin/bash"));
+    t.apply(&fork(sh, p, 5));
+    t.apply(&exec(p, sh, "/tmp/x", 6));
+    t.apply(&shared(p, c, 7));
+    t.apply(&shared(c, g, 8));
+    assert_eq!(t.joined_root(g), p, "up to the first that shares nothing with its parent");
+    assert_eq!(t.joined_root(p), p);
+    // An exec gives a process its own memory and table.
+    t.apply(&exec(c, p, "/usr/bin/curl", 9));
+    assert_eq!(t.joined_root(c), c);
+    assert_eq!(t.joined_root(g), g, "what it shared with, it left behind");
+}
+
+#[test]
+fn an_exec_of_the_parent_ends_the_sharing_too() {
+    let mut t = tree();
+    let (p, c) = (k(10, 2), k(11, 3));
+    t.apply(&snapshot(p, k(1, 0), "/tmp/x"));
+    t.apply(&shared(p, c, 7));
+    t.apply(&exec(p, k(1, 0), "/usr/bin/bash", 8));
+    assert_eq!(t.joined_root(c), c);
+}
+
+#[test]
+fn processes_stay_joined_after_the_first_one_ended() {
+    let mut t = tree();
+    let (p, a, b) = (k(10, 2), k(11, 3), k(12, 4));
+    t.apply(&snapshot(p, k(1, 0), "/tmp/x"));
+    t.apply(&shared(p, a, 7));
+    t.apply(&shared(p, b, 8));
+    t.apply(&exit(p, 9));
+    assert_eq!((t.joined_root(a), t.joined_root(b)), (p, p));
 }

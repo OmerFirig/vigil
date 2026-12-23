@@ -155,6 +155,7 @@ fn event(id: u16) -> Event {
             class: format!("#{id}"),
             write: true,
             op: Default::default(),
+            denied: false,
         }),
     }
 }
@@ -298,4 +299,38 @@ fn a_disk_is_in_use_through_partitions_and_volumes() {
     assert!(!used(8, 1, "") && !used(8, 16, "") && !used(8, 32, "") && !used(9, 9, ""));
     assert!(used(8, 32, "Filename Type Size\n/dev/sdc partition 5\n"));
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_file_that_is_read_is_also_known_by_its_name() {
+    // Chromium writes `Local State` anew and renames it into place: the new
+    // file must count from its first moment, not from the next walk on.
+    let h = tmp("readnames");
+    touch(&h, ".config/chromium/Local State");
+    touch(&h, ".ssh/a.pem");
+    let c = collect(&[me(&h)], &[pat("browser_secrets", ".config/chromium/Local State", false), pat("ssh_keys", ".ssh/*.pem", false), pat("wallets", ".x/none", false)]);
+    assert_eq!(names(&h, &c), [".config/chromium/Local State"]);
+    assert!(!c.names[0].entry.write && !c.names[0].entry.above);
+    // The same name may also be watched for changes.
+    let c = collect(&[me(&h)], &[pat("k", ".ssh/a", false), wpat("k", ".ssh/a", false)]);
+    assert_eq!(names(&h, &c), [".ssh/a", ".ssh/a", ".ssh (missing)"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn readers_are_found_by_directory_and_name() {
+    use vigil_sensor::watch::readers;
+    let h = tmp("readers");
+    touch(&h, "lib/firefox/firefox");
+    touch(&h, "libexec/portal-gtk");
+    touch(&h, "libexec/other");
+    symlink(h.join("lib"), h.join("lib64")).unwrap();
+    let p = |s: &str| h.join(s).display().to_string();
+    let r = readers(&[p("lib/firefox/firefox"), p("lib/firefox/not-yet"), p("lib64/firefox/firefox"), p("libexec/portal-*"), p("none/x")]);
+    let mut v: Vec<String> = r.iter().map(|r| r.path.strip_prefix(&h).unwrap().display().to_string()).collect();
+    v.sort();
+    // A name counts before its file exists; a path through a symbolic link
+    // is never what the kernel reports.
+    assert_eq!(v, ["lib/firefox/firefox", "lib/firefox/not-yet", "libexec/portal-gtk"]);
+    let _ = std::fs::remove_dir_all(&h);
 }

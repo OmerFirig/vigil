@@ -34,7 +34,7 @@ fn snap(e: &mut Engine, pid: u32, parent: u32, path: &str, cg: u64, t: u64) {
 }
 
 fn exec(e: &mut Engine, pid: u32, parent: u32, path: &str, argv: &[&str], cg: u64, t: u64) {
-    e.on_event(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid) })), t);
+    e.on_event(ev(k(parent), cg, EventKind::Fork(ForkEvent { child: k(pid), shares: false })), t);
     e.on_event(
         ev(k(pid), cg, EventKind::Exec(ExecEvent {
             filename: path.into(),

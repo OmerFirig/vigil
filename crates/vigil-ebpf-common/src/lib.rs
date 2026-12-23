@@ -56,6 +56,11 @@ pub const WATCH_DIR: u16 = 1;
 pub const WATCH_WRITE: u16 = 2;
 /// A directory where the names in `WATCH_NAMES` count.
 pub const WATCH_NAMES: u16 = 4;
+/// In `WATCH_NAMES`: reads count, and files renamed there too.
+pub const WATCH_RENAMES: u16 = 8;
+/// The guard (1 to 15) of an entry is kept in its flags from this bit on.
+pub const WATCH_GUARD_SHIFT: u16 = 8;
+pub const MAX_GUARDS: usize = 15;
 pub const WATCH_NAME_MAX: usize = 64;
 /// Class ids from here on name the pseudo-files of `watch::KNOBS`.
 pub const WATCH_KNOBS: u16 = 65000;
@@ -120,6 +125,8 @@ pub const MAP_IDENTIFY_TGID: &str = "IDENTIFY_TGID";
 pub const MAP_WATCH: &str = "WATCH";
 pub const MAP_WATCH_IDENT: &str = "WATCH_IDENT";
 pub const MAP_WATCH_NAMES: &str = "WATCH_NAMES";
+pub const MAP_READERS: &str = "READERS";
+pub const MAP_GUARD_CTL: &str = "GUARD_CTL";
 pub const MAP_BTRFS_LAYOUT: &str = "BTRFS_LAYOUT";
 
 #[repr(C)]
@@ -162,6 +169,44 @@ pub struct RawInodeKey {
 pub struct RawWatchName {
     pub dir: RawInodeKey,
     pub name: [u8; WATCH_NAME_MAX],
+}
+
+/// Key of the `READERS` map: a program by the directory it is in and the
+/// [`name_hash`] of its name.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RawProgram {
+    pub dir: RawInodeKey,
+    pub name: u64,
+}
+
+/// Value of the `READERS` map: bit g of `may` is guard g, bit 16 + g the
+/// same for the programs it starts. `ino`: only that very file (0: any).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct RawReader {
+    pub ino: u64,
+    pub may: u32,
+    pub _pad: u32,
+}
+
+/// The `GUARD_CTL` map.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct RawGuardCtl {
+    /// Bit g: guard g refuses now.
+    pub active: u32,
+    pub _pad: u32,
+    /// CLOCK_BOOTTIME: older processes are not refused.
+    pub loaded_ns: u64,
+    /// CLOCK_MONOTONIC: the guard ends then unless it is renewed.
+    pub until_ns: u64,
+}
+
+/// FNV-1a over a file name as the kernel side reads it: at most
+/// `WATCH_NAME_MAX - 1` bytes.
+pub fn name_hash(name: &[u8]) -> u64 {
+    name.iter().take(WATCH_NAME_MAX - 1).fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// Value of the `WATCH` map (key: [`RawInodeKey`]).
@@ -296,7 +341,9 @@ impl RawExecRecord {
 #[derive(Clone, Copy, Debug)]
 pub struct RawTaskRecord {
     pub kind: u8,
-    pub _pad0: [u8; 3],
+    /// Fork: one memory or one descriptor table with the parent.
+    pub shares: u8,
+    pub _pad0: [u8; 2],
     pub tgid: u32,
     pub tid: u32,
     pub uid: u32,
@@ -387,6 +434,15 @@ unsafe impl aya::Pod for RawIdent {}
 #[cfg(feature = "user")]
 // SAFETY: repr(C), only integers, no padding (pinned by tests).
 unsafe impl aya::Pod for RawBtrfsLayout {}
+#[cfg(feature = "user")]
+// SAFETY: repr(C), only integers, no padding (pinned by tests).
+unsafe impl aya::Pod for RawProgram {}
+#[cfg(feature = "user")]
+// SAFETY: repr(C), only integers, no padding (pinned by tests).
+unsafe impl aya::Pod for RawReader {}
+#[cfg(feature = "user")]
+// SAFETY: repr(C), only integers, no padding (pinned by tests).
+unsafe impl aya::Pod for RawGuardCtl {}
 #[cfg(feature = "user")]
 // SAFETY: repr(C), only integers and bytes, no padding (pinned by tests).
 unsafe impl aya::Pod for RawWatchName {}

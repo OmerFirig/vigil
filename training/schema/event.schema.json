@@ -148,6 +148,10 @@
           "description": "Watch class from `watch.toml` (e.g. `browser_secrets`).",
           "type": "string"
         },
+        "denied": {
+          "description": "The kernel refused the open: nothing was read or written.",
+          "type": "boolean"
+        },
         "file": {
           "$ref": "#/$defs/FileKey"
         },
@@ -308,6 +312,10 @@
       "properties": {
         "child": {
           "$ref": "#/$defs/ProcessKey"
+        },
+        "shares": {
+          "description": "Parent and child use one memory or one descriptor table: what one\nopens, the other has.",
+          "type": "boolean"
         }
       },
       "required": [

@@ -63,13 +63,15 @@ Legend: 🧊 frozen · 💀 killed · ⛔ denied/blocked · 🔔 reported (notif
 
 | Scenario | Watched files | Response |
 |---|---|---|
-| A non-browser reads browser cookies or saved passwords | Firefox (also XDG `~/.config/mozilla`), LibreWolf, Waterfox, Zen, Floorp, Chrome, Chromium, Brave, Vivaldi, Edge, Opera, Helium; wallet extensions | 🧊 |
+| A non-browser reads browser cookies or saved passwords | Firefox (also XDG `~/.config/mozilla`), LibreWolf, Waterfox, Zen, Floorp, Chrome, Chromium, Brave, Vivaldi, Edge, Opera, Helium; wallet extensions | ⛔🧊 |
 | The memory of a browser, key agent, password manager or login program | `/proc/<pid>/mem`, `process_vm_readv`, a debugger nobody started in a terminal | 🧊 |
-| SSH private keys read by something other than SSH | `~/.ssh/id_*`, `*.pem` | 🧊 🖧 / 🔔 🖥️ |
-| Keyrings and password stores | GNOME Keyring, KWallet, GnuPG private keys, `pass` | 🧊 |
-| Cryptocurrency wallets | Electrum, Bitcoin Core, Exodus, Ethereum keystore | 🧊 |
+| SSH private keys read by something other than SSH | `~/.ssh/id_*`, `*.pem` | ⛔🧊 🖧 / 🔔 🖥️ |
+| Keyrings and password stores | GNOME Keyring, KWallet, GnuPG private keys, `pass` | ⛔🧊 |
+| Cryptocurrency wallets | Electrum, Bitcoin Core, Exodus, Ethereum keystore | ⛔🧊 |
 | Cloud and developer tokens | AWS, gcloud, Azure, kube, Docker, git credentials, `gh`, `.netrc`, `.npmrc`, PyPI, Cargo, rclone | 🔔 |
 | Copy/sync tools reading secrets outside backups | `rsync`, `rclone`, `syncthing` | 🔔 |
+
+⛔ In enforce mode the kernel refuses the open itself, so the program reads nothing; then it is frozen. Which programs may read is written in the rule (`trusted_exe` lists in `rules.toml`); add your own to the list of the same name in `rules.d/`, or allow one program with `sudo vigil exceptions add`. A refusal is not possible for programs that were running before Vigil started. What this does not cover: [threat model](THREAT_MODEL.md).
 
 The kernel reports only the **first** open of a watched file per process, and the watch list is built safely: symbolic links planted in a home directory are never followed.
 

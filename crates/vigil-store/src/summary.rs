@@ -51,6 +51,10 @@ pub fn alarm_phrase(kind: &str, detail: &str) -> Summary {
             format!("The sensor has said nothing for {detail} s: Vigil sees nothing now. If nobody stopped it, somebody may have frozen it (systemctl status vigil-sensor)"),
             format!("Sensör {detail} saniyedir susuyor: Vigil şu an hiçbir şey görmüyor. Siz durdurmadıysanız biri dondurmuş olabilir (systemctl status vigil-sensor)"),
         ),
+        "refused_by_mistake" => (
+            format!("The kernel refused a program that the rules allow ({detail}). Its lists are being read again; start the program once more. If this repeats: `sudo vigil mode shadow` lifts every refusal"),
+            format!("Çekirdek, kuralların izin verdiği bir programı reddetti ({detail}). Listeler yeniden okunuyor; programı bir kez daha başlatın. Tekrarlarsa: `sudo vigil mode shadow` bütün reddetmeleri kaldırır"),
+        ),
         "sensor_lag" => (
             format!("Vigil is falling behind: events arrive {detail} late"),
             format!("Vigil geride kalıyor: olaylar {detail} gecikmeyle geliyor"),

@@ -375,6 +375,8 @@ struct Loop {
     decision_followers: Vec<Follower>,
     sent_seq: u64,
     watch: Vec<WatchPattern>,
+    /// Sent with the watch list.
+    guards: Vec<vigil_proto::ipc::Guard>,
     /// When the watch list was last sent (None: send at the next chance).
     last_watch: Option<Instant>,
     watch_req: u64,
@@ -410,10 +412,11 @@ impl Loop {
         if self.watch.is_empty() {
             return;
         }
+        self.guards = self.engine.guards();
         let Some(s) = self.sensor.as_mut() else { return };
         self.next_req += 1;
         self.watch_req = self.next_req;
-        if write_msg(s, &ToSensor::Watch { req: self.watch_req, patterns: self.watch.clone() }).is_err() {
+        if write_msg(s, &ToSensor::Watch { req: self.watch_req, patterns: self.watch.clone(), guards: self.guards.clone() }).is_err() {
             self.sensor = None;
         }
     }
@@ -486,6 +489,7 @@ pub fn run(cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         decision_followers: Vec::new(),
         sent_seq,
         watch,
+        guards: Vec::new(),
         last_watch: None,
         watch_req: 0,
     };
@@ -590,6 +594,10 @@ pub fn run(cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
                     reply.reply(r);
                 }
                 lp.send_commands(out.commands);
+                // The mode, the rules or an exception may be others now.
+                if lp.engine.guards() != lp.guards {
+                    lp.send_watch();
+                }
                 if follow && !denied {
                     if is_events {
                         lp.event_followers.push(reply);

@@ -14,7 +14,12 @@
 //! Absolute patterns name system files (spec 3A): the same walk from `/`,
 //! for objects root owns, across mounts. Patterns with `write` watch
 //! changes; for a single file that means its name in its directory, because
-//! files are usually replaced, and because it may not exist yet.
+//! files are usually replaced, and because it may not exist yet. A file whose
+//! reads count is known by inode and by name, for the same reason.
+//!
+//! Classes with a guard are refused in `file_open` to every program that is
+//! not one of its readers. Readers are looked up by directory and name
+//! (`READERS`), so an update of a browser changes nothing.
 
 use crate::Sensor;
 use anyhow::{Context, Result};
@@ -29,10 +34,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use vigil_ebpf_common::{
-    RawIdent, RawInodeKey, RawWatchName, RawWatchValue, MAP_WATCH, MAP_WATCH_IDENT, MAP_WATCH_NAMES, WATCH_CAMERA, WATCH_CAPS, WATCH_DIR, WATCH_DISK, WATCH_INPUT, WATCH_KNOBS, WATCH_LIBRARY, WATCH_NAMES, WATCH_NAME_MAX, WATCH_SETUID,
+    name_hash, RawGuardCtl, RawIdent, RawInodeKey, RawProgram, RawReader, RawWatchName, RawWatchValue, MAP_GUARD_CTL, MAP_READERS, MAX_GUARDS, WATCH_GUARD_SHIFT, WATCH_RENAMES, MAP_WATCH, MAP_WATCH_IDENT, MAP_WATCH_NAMES, WATCH_CAMERA, WATCH_CAPS, WATCH_DIR, WATCH_DISK, WATCH_INPUT, WATCH_KNOBS, WATCH_LIBRARY, WATCH_NAMES, WATCH_NAME_MAX, WATCH_SETUID,
     WATCH_WRITE,
 };
-use vigil_proto::ipc::WatchPattern;
+use vigil_proto::ipc::{Guard, WatchPattern};
 use vigil_proto::{Event, EventKind, FileOp};
 
 /// Most watched objects (the `WATCH` map's size).
@@ -46,6 +51,13 @@ pub const MAX_PER_HOME: usize = 1024;
 pub const MAX_CHILDREN: usize = 64;
 /// Most watched names (the `WATCH_NAMES` map's size).
 pub const MAX_NAMES: usize = 4096;
+/// Most programs in the lists of all guards (the `READERS` map's size).
+pub const MAX_READERS: usize = 4096;
+/// How long a guard holds without word from core. It asks every minute; if
+/// it is gone for good, nobody can lift a wrong refusal any more.
+const GUARD_NS: u64 = 180_000_000_000;
+/// Most files and directories kept that no walk finds any more.
+const MAX_KEPT: usize = 2048;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Home {
@@ -240,6 +252,56 @@ fn names_for(home: &Home, home_fd: &OwnedFd, p: &WatchPattern, xdev: bool) -> Ve
     out
 }
 
+/// The name of a file whose reads count, in each directory its pattern
+/// matches: a program that writes such a file anew and renames it into
+/// place (Chromium's `Local State`) makes an inode nobody knows yet.
+fn read_names_for(home: &Home, home_fd: &OwnedFd, p: &WatchPattern, xdev: bool) -> Vec<FoundName> {
+    let parts: Vec<&str> = p.pattern.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
+    let Some((name, dirs)) = parts.split_last() else { return Vec::new() };
+    if p.dir || name.contains('*') || name.len() >= WATCH_NAME_MAX {
+        return Vec::new();
+    }
+    let parents: Vec<(PathBuf, OwnedFd, u32)> = if dirs.is_empty() {
+        home_fd.try_clone().ok().map(|fd| (home.path.clone(), fd, home.uid)).into_iter().collect()
+    } else {
+        expand(&home.path, home_fd, &dirs.join("/"), xdev).into_iter().filter(|(_, _, md)| md.is_dir()).map(|(q, fd, md)| (q, fd, md.uid())).collect()
+    };
+    parents
+        .into_iter()
+        .filter(|(_, _, uid)| *uid == home.uid)
+        .map(|(path, dir, _)| FoundName { entry: Entry { path: path.join(name), class: p.class.clone(), ..Entry::default() }, dir, name: OsString::from(name) })
+        .collect()
+}
+
+/// A program of a guard's list: a name in an open directory.
+pub struct Reader {
+    pub path: PathBuf,
+    pub dir: OwnedFd,
+    pub name: OsString,
+}
+
+/// The programs that absolute path patterns name. A literal name counts
+/// before its file exists. Whoever owns them: the rules go by the path too.
+pub fn readers(patterns: &[String]) -> Vec<Reader> {
+    let root = Path::new("/");
+    let Some(root_fd) = open_home(root) else { return Vec::new() };
+    let mut out = Vec::new();
+    for p in patterns {
+        let Some((dirs, name)) = p.strip_prefix('/').and_then(|p| p.rsplit_once('/')) else { continue };
+        for (path, fd, md) in expand(root, &root_fd, dirs, true) {
+            if !md.is_dir() {
+                continue;
+            }
+            let names = if name.contains('*') { list(&fd).into_iter().filter(|n| component_matches(name.as_bytes(), n.as_bytes())).collect() } else { vec![OsString::from(name)] };
+            for n in names {
+                let Ok(dir) = fd.try_clone() else { continue };
+                out.push(Reader { path: path.join(&n), dir, name: n });
+            }
+        }
+    }
+    out
+}
+
 /// Expands every pattern: relative ones in every home, absolute ones from
 /// `/` for objects root owns.
 pub fn collect(homes: &[Home], patterns: &[WatchPattern]) -> Collected {
@@ -266,14 +328,12 @@ pub fn collect_from(system: &Home, homes: &[Home], patterns: &[WatchPattern]) ->
         let mut per_home = 0;
         for p in patterns.iter().filter(|p| p.pattern.starts_with('/') == xdev) {
             let mut per_pattern = 0;
-            let mut capped = false;
-            if p.write {
-                // Patterns share the directories on their way.
-                let names: Vec<FoundName> = names_for(home, &home_fd, p, xdev).into_iter().filter(|n| seen_names.insert(n.entry.path.clone())).collect();
-                let room = MAX_PER_PATTERN.min(MAX_NAMES.saturating_sub(out.names.len()));
-                capped = names.len() > room;
-                out.names.extend(names.into_iter().take(room));
-            }
+            // Patterns share the directories on their way.
+            let names = if p.write { names_for(home, &home_fd, p, xdev) } else { read_names_for(home, &home_fd, p, xdev) };
+            let names: Vec<FoundName> = names.into_iter().filter(|n| seen_names.insert((n.entry.path.clone(), p.write))).collect();
+            let room = MAX_PER_PATTERN.min(MAX_NAMES.saturating_sub(out.names.len()));
+            let mut capped = names.len() > room;
+            out.names.extend(names.into_iter().take(room));
             for (path, fd, md) in expand(&home.path, &home_fd, &p.pattern, xdev) {
                 if md.uid() != home.uid || md.is_dir() != p.dir {
                     continue;
@@ -464,8 +524,9 @@ pub fn enrich(ids: &Ids, ev: &mut Event) -> bool {
         if e.above && f.op == FileOp::Mkdir {
             f.class = "parent_dir".into();
         }
-        // A file renamed onto a watched one is another file: learn it.
-        return e.missing || (!e.dir && f.op == FileOp::Rename);
+        // A file renamed onto a watched one is another file: learn it. A
+        // refusal may have met a program installed a moment ago.
+        return e.missing || f.denied || (!e.dir && f.op == FileOp::Rename);
     }
     false
 }
@@ -478,7 +539,7 @@ pub struct Status {
 }
 
 enum Request {
-    Watch(Vec<WatchPattern>),
+    Watch(Vec<WatchPattern>, Vec<Guard>),
     /// A missing directory is being created: walk again with the same patterns.
     Again,
 }
@@ -488,17 +549,29 @@ pub struct WatchHandle {
     tx: Sender<Request>,
     ids: Arc<RwLock<Ids>>,
     status: Arc<Mutex<Option<Status>>>,
+    /// When a refusal last asked for a walk: anybody can cause refusals.
+    refused: Mutex<Option<std::time::Instant>>,
 }
+
+/// At most one walk in this time because of refusals.
+const REFUSED_WALK: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl WatchHandle {
     /// Asks for a refresh with these patterns (the latest request wins).
-    pub fn request(&self, patterns: Vec<WatchPattern>) -> Result<()> {
-        self.tx.send(Request::Watch(patterns)).map_err(|_| anyhow::anyhow!("the watch thread stopped"))
+    pub fn request(&self, patterns: Vec<WatchPattern>, guards: Vec<Guard>) -> Result<()> {
+        self.tx.send(Request::Watch(patterns, guards)).map_err(|_| anyhow::anyhow!("the watch thread stopped"))
     }
 
     pub fn enrich(&self, ev: &mut Event) {
         if matches!(ev.kind, EventKind::FileAccess(_)) {
             if enrich(&self.ids.read().unwrap_or_else(|e| e.into_inner()), ev) {
+                if matches!(&ev.kind, EventKind::FileAccess(f) if f.denied) {
+                    let mut last = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+                    if last.is_some_and(|t| t.elapsed() < REFUSED_WALK) {
+                        return;
+                    }
+                    *last = Some(std::time::Instant::now());
+                }
                 let _ = self.tx.send(Request::Again);
             }
         }
@@ -523,12 +596,66 @@ struct Kernel {
     watch: BpfHashMap<MapData, RawInodeKey, RawWatchValue>,
     ident: Array<MapData, RawIdent>,
     names: BpfHashMap<MapData, RawWatchName, RawWatchValue>,
+    readers: BpfHashMap<MapData, RawProgram, RawReader>,
+    guard: Array<MapData, RawGuardCtl>,
+    loaded_ns: u64,
+    /// Each class of files read in homes has a guard number for good.
+    numbers: HashMap<String, u16>,
+    /// The guards that refuse now, by bit.
+    active: u32,
+    reader_keys: HashSet<RawProgram>,
     keys: HashSet<RawInodeKey>,
     name_keys: HashSet<RawWatchName>,
 }
 
-fn flags(e: &Entry) -> u16 {
-    (if e.dir { WATCH_DIR } else { 0 }) | (if e.write { WATCH_WRITE } else { 0 })
+/// `guarded`: the guard numbers of the classes.
+fn flags(e: &Entry, guarded: &HashMap<String, u16>, homes: &[Home]) -> u16 {
+    // Core may not make the system's own files unreadable, only what lies in
+    // home directories.
+    let guard = if e.write || !homes.iter().any(|h| e.path.starts_with(&h.path)) { 0 } else { guarded.get(e.class.as_str()).copied().unwrap_or(0) };
+    (if e.dir { WATCH_DIR } else { 0 }) | (if e.write { WATCH_WRITE } else { 0 }) | guard << WATCH_GUARD_SHIFT
+}
+
+/// `CLOCK_BOOTTIME` or `CLOCK_MONOTONIC` in nanoseconds.
+fn clock(id: libc::clockid_t) -> u64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: valid pointer to a timespec.
+    unsafe { libc::clock_gettime(id, &mut ts) };
+    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+}
+
+/// The inode number of the file that has this name now.
+fn ino_at(r: &Reader) -> Option<u64> {
+    let name = std::ffi::CString::new(r.name.as_bytes()).ok()?;
+    // SAFETY: an all-zero stat is a valid value; fstatat fills it.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid descriptor, a NUL-terminated name, a valid pointer.
+    let rc = unsafe { libc::fstatat(r.dir.as_raw_fd(), name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) };
+    (rc == 0).then_some(st.st_ino)
+}
+
+/// What every program of the guards' lists may open, by directory key.
+fn may_open(guards: &[Guard], numbers: &HashMap<String, u16>, mut key: impl FnMut(&OwnedFd, &Path) -> Option<RawInodeKey>) -> HashMap<RawProgram, RawReader> {
+    let mut out: HashMap<RawProgram, RawReader> = HashMap::new();
+    for guard in guards {
+        let Some(&g) = numbers.get(&guard.class) else { continue };
+        let pinned = guard.pinned.iter().map(|(p, ino)| (std::slice::from_ref(p), 1u32 << g, *ino));
+        for (patterns, bit, ino) in [(guard.readers.as_slice(), 1 << g, 0), (guard.above.as_slice(), 1 << (16 + g), 0)].into_iter().chain(pinned) {
+            for r in readers(patterns) {
+                if ino != 0 && ino_at(&r) != Some(ino) {
+                    continue; // an exception for a file that is gone
+                }
+                let Some(dir) = r.path.parent().and_then(|d| key(&r.dir, d)) else { continue };
+                let v = out.entry(RawProgram { dir, name: name_hash(r.name.as_bytes()) }).or_insert(RawReader { ino, ..Default::default() });
+                v.may |= bit;
+                // Two entries for one program: the wider one counts.
+                if v.ino != ino {
+                    v.ino = 0;
+                }
+            }
+        }
+    }
+    out
 }
 
 impl Kernel {
@@ -544,15 +671,45 @@ impl Kernel {
         Ok(RawInodeKey { dev: got.key.dev, generation: got.key.generation, ino: got.key.ino, subvol: got.key.subvol, _pad: 0 })
     }
 
-    fn refresh(&mut self, ids: &RwLock<Ids>, patterns: &[WatchPattern]) -> Status {
+    /// Holds these guards (by bit) for another while; 0 lifts all.
+    fn hold(&mut self, active: u32) {
+        self.active = active;
+        let ctl = RawGuardCtl { active, _pad: 0, loaded_ns: self.loaded_ns, until_ns: clock(libc::CLOCK_MONOTONIC) + GUARD_NS };
+        if let Err(e) = self.guard.set(0, ctl, 0) {
+            eprintln!("vigil-sensor: GUARD_CTL update failed: {e}");
+        }
+    }
+
+    fn set_readers(&mut self, guards: &[Guard]) {
+        let mut known: HashMap<PathBuf, Option<RawInodeKey>> = HashMap::new();
+        let numbers = self.numbers.clone();
+        let next = may_open(guards, &numbers, |fd, path| {
+            *known.entry(path.to_path_buf()).or_insert_with(|| self.learn(fd).map_err(|e| eprintln!("vigil-sensor: programs in {} are not known: {e:#}", path.display())).ok())
+        });
+        for (k, v) in &next {
+            if let Err(e) = self.readers.insert(k, *v, 0) {
+                eprintln!("vigil-sensor: READERS insert failed: {e}");
+            }
+        }
+        for old in &self.reader_keys {
+            if !next.contains_key(old) {
+                let _ = self.readers.remove(old);
+            }
+        }
+        self.reader_keys = next.keys().copied().collect();
+    }
+
+    fn refresh(&mut self, ids: &RwLock<Ids>, patterns: &[WatchPattern], guards: &[Guard]) -> Status {
         let homes = homes(&std::fs::read_to_string("/etc/passwd").unwrap_or_default());
-        let c = collect(&homes, patterns);
+        self.set_readers(guards);
+        let guarded = self.numbers.clone();
+        let mut c = collect(&homes, patterns);
         let mut next: HashMap<RawInodeKey, RawWatchValue> = HashMap::new();
         for f in &c.found {
             match self.learn(&f.fd) {
                 Ok(k) => {
                     let class = ids.write().unwrap_or_else(|e| e.into_inner()).id(&f.entry);
-                    next.entry(k).or_insert(RawWatchValue { class, flags: flags(&f.entry) });
+                    next.entry(k).or_insert(RawWatchValue { class, flags: flags(&f.entry, &guarded, &homes) });
                 }
                 Err(e) => eprintln!("vigil-sensor: not watching {}: {e:#}", f.entry.path.display()),
             }
@@ -565,7 +722,16 @@ impl Kernel {
                     let mut name = [0; WATCH_NAME_MAX];
                     name[..n.name.len()].copy_from_slice(n.name.as_bytes());
                     next.entry(dir).or_default().flags |= WATCH_NAMES;
-                    next_names.entry(RawWatchName { dir, name }).or_insert(RawWatchValue { class, flags: WATCH_WRITE });
+                    let flags = flags(&n.entry, &guarded, &homes);
+                    next_names
+                        .entry(RawWatchName { dir, name })
+                        .and_modify(|v| {
+                            // Watched for reads and for changes: both count.
+                            if (v.flags ^ flags) & WATCH_WRITE != 0 {
+                                v.flags = ((v.flags | flags) & !WATCH_WRITE) | WATCH_RENAMES;
+                            }
+                        })
+                        .or_insert(RawWatchValue { class, flags });
                 }
                 Err(e) => eprintln!("vigil-sensor: not watching {}: {e:#}", n.entry.path.display()),
             }
@@ -582,17 +748,31 @@ impl Kernel {
             }
         }
         self.name_keys = next_names.keys().copied().collect();
+        // A guarded file or directory that no walk finds was moved. The kernel
+        // drops its entry when it is deleted; until then it stays.
+        let (mut kept, mut too_many) = (Vec::new(), false);
         for old in &self.keys {
-            if !next.contains_key(old) {
-                let _ = self.watch.remove(old);
+            if next.contains_key(old) {
+                continue;
             }
+            if self.watch.get(old, 0).is_ok_and(|v| v.flags >> WATCH_GUARD_SHIFT != 0) {
+                if kept.len() < MAX_KEPT {
+                    kept.push(*old);
+                    continue;
+                }
+                too_many = true;
+            }
+            let _ = self.watch.remove(old);
+        }
+        if too_many {
+            c.overflow.push("files moved away".into());
         }
         for (k, v) in &next {
             if let Err(e) = self.watch.insert(k, *v, 0) {
                 eprintln!("vigil-sensor: WATCH insert failed: {e}");
             }
         }
-        self.keys = next.keys().copied().collect();
+        self.keys = next.keys().copied().chain(kept).collect();
         for o in &c.overflow {
             eprintln!("vigil-sensor: watch cap reached in {o}; some files there are not watched");
         }
@@ -605,32 +785,88 @@ pub fn spawn(sensor: &mut Sensor) -> Result<WatchHandle> {
     let watch: Map = sensor.ebpf.take_map(MAP_WATCH).context("WATCH map missing")?;
     let ident: Map = sensor.ebpf.take_map(MAP_WATCH_IDENT).context("WATCH_IDENT map missing")?;
     let names: Map = sensor.ebpf.take_map(MAP_WATCH_NAMES).context("WATCH_NAMES map missing")?;
+    let readers: Map = sensor.ebpf.take_map(MAP_READERS).context("READERS map missing")?;
+    let guard: Map = sensor.ebpf.take_map(MAP_GUARD_CTL).context("GUARD_CTL map missing")?;
     let mut k = Kernel {
         watch: BpfHashMap::try_from(watch)?,
         ident: Array::try_from(ident)?,
         names: BpfHashMap::try_from(names)?,
+        readers: BpfHashMap::try_from(readers)?,
+        guard: Array::try_from(guard)?,
+        // Every program is attached: whatever starts from now on is seen.
+        loaded_ns: clock(libc::CLOCK_BOOTTIME),
+        numbers: HashMap::new(),
+        active: 0,
+        reader_keys: HashSet::new(),
         keys: HashSet::new(),
         name_keys: HashSet::new(),
     };
+    k.hold(0);
     let (tx, rx) = channel::<Request>();
     let ids = Arc::new(RwLock::new(Ids::default()));
     let status = Arc::new(Mutex::new(None));
     let (t_ids, t_status) = (Arc::clone(&ids), Arc::clone(&status));
     std::thread::Builder::new().name("watch".into()).spawn(move || {
-        let mut patterns = Vec::new();
+        let (mut patterns, mut guards) = (Vec::new(), Vec::new());
         while let Ok(first) = rx.recv() {
             if matches!(first, Request::Again) {
                 // The event precedes the directory, and `mkdir -p` makes several.
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
+            let mut asked = false;
             for r in std::iter::once(first).chain(rx.try_iter()) {
-                if let Request::Watch(p) = r {
-                    patterns = p;
+                if let Request::Watch(p, g) = r {
+                    (patterns, guards) = (p, g);
+                    asked = true;
                 }
             }
-            let s = k.refresh(&t_ids, &patterns);
+            let mut wanted = 0;
+            for p in patterns.iter().filter(|p| !p.write && !p.pattern.starts_with('/')) {
+                let n = k.numbers.len() + 1;
+                if n <= MAX_GUARDS {
+                    k.numbers.entry(p.class.clone()).or_insert(n as u16);
+                }
+            }
+            for g in &guards {
+                match k.numbers.get(&g.class) {
+                    Some(n) => wanted |= 1u32 << n,
+                    None => eprintln!("vigil-sensor: files of class {} are not refused: no such class is read in homes", g.class),
+                }
+            }
+            // Lifted before the walk, which can take long, held after it.
+            if k.active & !wanted != 0 {
+                k.hold(k.active & wanted);
+            }
+            let s = k.refresh(&t_ids, &patterns, &guards);
+            if asked && wanted != 0 {
+                k.hold(wanted);
+            }
             *t_status.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
         }
     })?;
-    Ok(WatchHandle { tx, ids, status })
+    Ok(WatchHandle { tx, ids, status, refused: Mutex::new(None) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn a_pinned_program_counts_only_while_it_is_that_file() {
+        let d = std::env::temp_dir().join(format!("vigil-pinned-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let d = d.canonicalize().unwrap();
+        std::fs::write(d.join("app"), "2").unwrap();
+        let (exe, ino) = (d.join("app").to_string_lossy().into_owned(), std::fs::metadata(d.join("app")).unwrap().ino());
+        let numbers = HashMap::from([("a".to_string(), 1), ("b".to_string(), 2)]);
+        let guard = |class: &str, pins: &[u64]| Guard { class: class.into(), pinned: pins.iter().map(|i| (exe.clone(), *i)).collect(), ..Default::default() };
+        let of = |g: &[Guard]| may_open(g, &numbers, |_, _| Some(RawInodeKey::default())).into_values().map(|r| (r.ino, r.may)).collect::<Vec<_>>();
+        assert_eq!(of(&[guard("a", &[ino])]), [(ino, 2)]);
+        // The exception for the version before it is still there.
+        assert_eq!(of(&[guard("a", &[ino + 1, ino])]), [(ino, 2)]);
+        assert_eq!(of(&[guard("a", &[ino + 1])]), []);
+        assert_eq!(of(&[guard("a", &[ino]), guard("b", &[ino])]), [(ino, 6)]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

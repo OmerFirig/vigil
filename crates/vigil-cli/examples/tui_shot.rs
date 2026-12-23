@@ -108,10 +108,10 @@ fn main() {
     for i in 0..60u64 {
         let key = ProcessKey { pid: 4400 + i as u32, start_time_ns: 1 };
         let (comm, kind) = match i % 5 {
-            0 => ("zsh", EventKind::Fork(ForkEvent { child: key })),
+            0 => ("zsh", EventKind::Fork(ForkEvent { child: key, shares: false })),
             1 => ("git", EventKind::Exec(ExecEvent { filename: "git".into(), image: img("/usr/bin/git"), interpreter: None, argv: vec!["git".into(), "status".into(), "--short".into()], argv_truncated: false, parent: key, verdict: Verdict::Allowed, stdin: Default::default(), stdout: Default::default() })),
             2 => ("zen-bin", EventKind::Dns(DnsEvent { name: "example.org".into(), qtype: 1, server: "127.0.0.53".parse().unwrap(), port: 53 })),
-            3 => ("npm", EventKind::FileAccess(FileAccessEvent { path: "/home/user/.npmrc".into(), class: "token".into(), write: false, op: Default::default(), file: img("x").file })),
+            3 => ("npm", EventKind::FileAccess(FileAccessEvent { path: "/home/user/.npmrc".into(), class: "token".into(), write: false, op: Default::default(), file: img("x").file, denied: false })),
             _ => ("git", EventKind::Exit(ExitEvent { exit_code: 0 })),
         };
         a.apply(FromCore::Event {

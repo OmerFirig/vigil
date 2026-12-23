@@ -1000,8 +1000,11 @@ on = "file_access"
 severity = "high"
 # The infostealer case. Freezing is undoable; a copy by hand (cp, tar) is
 # frozen too and shows up as a notification.
+# `refuse`: in enforce mode the kernel does not even open the file for a
+# program outside these lists. A freeze alone comes after the read, and by
+# then the program may have handed the file to another one.
 when = 'file.class == "browser_secrets" and not trusted_exe ~ @browsers and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools and not trusted_exe ~ @file_windows'
-respond = ["freeze"]
+respond = ["refuse", "freeze"]
 
 [[rule]]
 id = "ssh_key_read"
@@ -1010,7 +1013,7 @@ title_tr = "SSH dışında bir program SSH özel anahtarını okudu"
 on = "file_access"
 severity = "high"
 when = 'file.class == "ssh_keys" and not trusted_exe ~ @ssh_tools and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools'
-respond = ["freeze"]
+respond = ["refuse", "freeze"]
 # People look at their own keys on desktops.
 respond_desktop = ["notify"]
 
@@ -1025,7 +1028,7 @@ when = '''
 file.class == "keyrings" and not trusted_exe ~ @keyring_tools and not ancestors(3).trusted_exe ~ @keyring_tools
 and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools and not trusted_exe ~ @file_windows
 '''
-respond = ["freeze"]
+respond = ["refuse", "freeze"]
 
 [[rule]]
 id = "wallet_read"
@@ -1034,7 +1037,7 @@ title_tr = "Cüzdan uygulaması dışında bir program kripto para cüzdanını 
 on = "file_access"
 severity = "high"
 when = 'file.class == "wallets" and not trusted_exe ~ @wallet_tools and not trusted_exe ~ @backup_tools and not trusted_exe ~ @sync_tools and not trusted_exe ~ @file_windows'
-respond = ["freeze"]
+respond = ["refuse", "freeze"]
 
 [[rule]]
 id = "cloud_token_read"
