@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools for the eBPF programs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libbpf-dev "linux-tools-$(uname -r)"
+          clang --version; bpftool version
+      - name: Tests that need no root
+        run: cargo test --workspace --locked
+      - name: Static release build, as the installer uses it
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Shell scripts
+        run: for f in packaging/*.sh vm/*.sh scripts/*.sh fuzz/*.sh tests/vm/*.sh; do bash -n "$f" || exit 1; done
+  # The tests in VMs need images and an hour: they run on the developer's machine.
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [archive, webshell, yara, net, text, record]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libbpf-dev "linux-tools-$(uname -r)"
+          rustup toolchain install nightly --profile minimal
+      - run: fuzz/run.sh ${{ matrix.target }} -max_total_time=300
