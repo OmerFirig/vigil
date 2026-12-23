@@ -11,6 +11,9 @@ use std::io::Read;
 /// How much may be unpacked, over all levels.
 pub struct Budget {
     pub bytes: usize,
+    /// How much may be read for it: a stream can be long and unpack to
+    /// nothing, and a zip directory can name one body 20,000 times.
+    pub input: usize,
     pub members: usize,
     /// Largest single member.
     pub member: usize,
@@ -20,7 +23,7 @@ pub struct Budget {
 
 impl Budget {
     pub fn new(bytes: usize) -> Budget {
-        Budget { bytes, members: 20_000, member: 32 << 20, complete: true }
+        Budget { bytes, input: bytes.saturating_mul(2), members: 20_000, member: 32 << 20, complete: true }
     }
 
     /// Reads a member; a larger one is cut.
@@ -37,8 +40,16 @@ impl Budget {
         out
     }
 
+    fn inflate(&mut self, body: &[u8]) -> Vec<u8> {
+        let part = &body[..body.len().min(self.input)];
+        let mut z = flate2::read::DeflateDecoder::new(part);
+        let out = self.read(&mut z);
+        self.input -= (z.total_in() as usize).min(part.len());
+        out
+    }
+
     fn next(&mut self) -> bool {
-        let go = self.members > 0 && self.bytes > 0;
+        let go = self.members > 0 && self.bytes > 0 && self.input > 0;
         self.members = self.members.saturating_sub(1);
         self.complete &= go;
         go
@@ -84,7 +95,7 @@ fn unzip(d: &[u8], b: &mut Budget, each: &mut dyn FnMut(&str, &[u8], &mut Budget
                 return;
             }
             0 => b.read(body),
-            8 => b.read(flate2::read::DeflateDecoder::new(body)),
+            8 => b.inflate(body),
             _ => {
                 b.complete = false;
                 return;
@@ -525,5 +536,37 @@ pub(crate) mod tests {
         let t = gz(&tar(&[("repo-main/yara/Linux_a.yar", b"A"), ("repo-main/yara/Windows_a.yar", b"B"), ("repo-main/yara/Linux_a.txt", b"C")]));
         assert_eq!(pick(&t, &["yara/Linux_".into()], ".yar").unwrap(), [("yara/Linux_a.yar".to_string(), "A".to_string())]);
         assert!(pick(b"junk", &[], ".yar").is_err());
+    }
+
+    #[test]
+    fn work_without_a_result_is_counted_too() {
+        // Every entry of the directory names the same body: empty blocks that
+        // unpack to nothing.
+        let mut body = [0u8, 0, 0, 0xff, 0xff].repeat(200_000);
+        body.extend([1, 0, 0, 0xff, 0xff]);
+        let mut z = b"PK\x03\x04\x14\0\0\0\x08\0".to_vec();
+        z.resize(26, 0);
+        z.extend([1, 0, 0, 0, b'a']);
+        z.extend(&body);
+        let at = z.len() as u32;
+        for _ in 0..200 {
+            let mut e = b"PK\x01\x02\x14\0\x14\0\0\0\x08\0".to_vec();
+            e.resize(20, 0);
+            e.extend((body.len() as u32).to_le_bytes());
+            e.resize(46, 0);
+            e[28] = 1;
+            e.push(b'a');
+            z.extend(e);
+        }
+        let len = z.len() as u32 - at;
+        z.extend(b"PK\x05\x06\0\0\0\0\xc8\0\xc8\0");
+        z.extend([len.to_le_bytes(), at.to_le_bytes()].concat());
+        z.extend([0, 0]);
+        let (mut b, mut seen) = (Budget::new(10 << 20), 0);
+        assert!(members(&z, &mut b, &mut |_, d, _| {
+            assert!(d.is_empty());
+            seen += 1;
+        }));
+        assert!(!b.complete && seen < 50, "{seen} times one MiB was read for nothing");
     }
 }
