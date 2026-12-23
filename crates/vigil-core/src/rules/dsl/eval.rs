@@ -17,6 +17,8 @@ use vigil_proto::{FileAccessEvent, Image, NetEvent, ProcessKey};
 pub struct View<'a> {
     pub image: Option<&'a Image>,
     pub interpreter: Option<&'a Image>,
+    /// See [`Process::script`].
+    pub script: Option<&'a Image>,
     pub argv: &'a [String],
     pub argv_truncated: bool,
     pub uid: u32,
@@ -26,7 +28,7 @@ pub struct View<'a> {
 
 impl<'a> View<'a> {
     pub fn of(p: &'a Process) -> View<'a> {
-        View { image: p.image.as_ref(), interpreter: p.interpreter.as_ref(), argv: &p.argv, argv_truncated: p.argv_truncated, uid: p.uid, fetched: p.fetched, stdio: p.stdio }
+        View { image: p.image.as_ref(), interpreter: p.interpreter.as_ref(), script: p.script.as_ref(), argv: &p.argv, argv_truncated: p.argv_truncated, uid: p.uid, fetched: p.fetched, stdio: p.stdio }
     }
 
     pub fn program(&self) -> Option<&'a str> {
@@ -35,6 +37,11 @@ impl<'a> View<'a> {
 
     fn trusted(&self) -> Option<&'a str> {
         self.image.map(|i| if i.flags.other_mnt_ns { "" } else { i.path.as_str() })
+    }
+
+    /// Its script, when env(1) started it: counts as `trusted_exe` too.
+    fn trusted_script(&self) -> Option<&'a str> {
+        self.script.filter(|i| !i.flags.other_mnt_ns).map(|i| i.path.as_str())
     }
 }
 
@@ -211,6 +218,10 @@ impl<'a, 't> Subject<'a, 't> {
         })
     }
 
+    fn proc_test(&self, v: &View, f: PField, p: &Pred) -> bool {
+        self.proc_val(v, f).is_some_and(|x| test(p, &x)) || (f == PField::TrustedExe && v.trusted_script().is_some_and(|x| str_test(p, x)))
+    }
+
     fn ev_val(&mut self, f: EField) -> Option<Val<'static>> {
         let n = self.net;
         Some(match f {
@@ -350,14 +361,14 @@ pub fn eval(c: &Cond, s: &mut Subject, captures: &mut Vec<(ProcessKey, String)>)
                 Some(v) => str_test(p, s.cmdline.get_or_init(|| v.argv.join(" "))),
                 None => false,
             },
-            Scope::Subject => s.current.and_then(|v| s.proc_val(&v, *f)).is_some_and(|v| test(p, &v)),
-            Scope::Prior => s.prior.and_then(|v| s.proc_val(&v, *f)).is_some_and(|v| test(p, &v)),
+            Scope::Subject => s.current.is_some_and(|v| s.proc_test(&v, *f, p)),
+            Scope::Prior => s.prior.is_some_and(|v| s.proc_test(&v, *f, p)),
             Scope::Parent | Scope::Ancestors(_) => {
                 let hops = if let Scope::Ancestors(n) = scope { *n } else { 1 };
                 let lineage: Vec<&Process> = s.lineage().iter().take(hops).copied().collect();
                 for anc in lineage {
                     let view = View::of(anc);
-                    if s.proc_val(&view, *f).is_some_and(|v| test(p, &v)) {
+                    if s.proc_test(&view, *f, p) {
                         if let Some(img) = view.image {
                             captures.push((anc.key, img.path.clone()));
                         }

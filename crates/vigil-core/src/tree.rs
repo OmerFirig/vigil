@@ -16,6 +16,9 @@ pub struct Process {
     pub image: Option<Image>,
     /// Interpreter of a `#!` script, when the image is a script.
     pub interpreter: Option<Image>,
+    /// The script this program interprets, when env(1) started it for a
+    /// `#!/usr/bin/env` line. The kernel's guard says the same (`guard_who`).
+    pub script: Option<Image>,
     pub argv: Vec<String>,
     /// The sensor cut the command line at its size cap.
     pub argv_truncated: bool,
@@ -33,6 +36,16 @@ pub struct Process {
     pub execed: bool,
     /// Uses its parent's memory or descriptor table (until either execs).
     pub shares: bool,
+}
+
+/// `p`, before the exec `x`: was it env(1), started for a script, and is `x`
+/// the interpreter it looked for? Only one from env's own directory counts,
+/// because PATH is the user's.
+fn script_of_env(p: &Process, x: &vigil_proto::ExecEvent) -> Option<Image> {
+    let env = p.interpreter.as_ref().filter(|_| p.execed && matches!(p.argv.first().map(String::as_str), Some("/usr/bin/env" | "/bin/env")))?;
+    let dir = |i: &Image| i.path.rsplit_once('/').map(|(d, _)| d.to_string());
+    let real = |i: &Image| !i.flags.other_mnt_ns && !i.path_truncated;
+    (x.interpreter.is_none() && real(env) && real(&x.image) && dir(env) == dir(&x.image)).then(|| p.image.clone())?
 }
 
 pub struct ProcessTree {
@@ -97,7 +110,7 @@ impl ProcessTree {
         if !self.procs.contains_key(&key) {
             self.procs.insert(
                 key,
-                Process { key, parent: None, image: None, interpreter: None, argv: Vec::new(), argv_truncated: false, stdio: Default::default(), uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched: false, fetched_root: false, execed: false, shares: false },
+                Process { key, parent: None, image: None, interpreter: None, script: None, argv: Vec::new(), argv_truncated: false, stdio: Default::default(), uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched: false, fetched_root: false, execed: false, shares: false },
             );
             self.index_pid(key);
         }
@@ -140,14 +153,14 @@ impl ProcessTree {
             }
             EventKind::Fork(f) => {
                 let parent = ev.process.key();
-                let (image, interpreter, argv, argv_truncated, fetched, stdio) = match self.procs.get(&parent) {
-                    Some(p) => (p.image.clone(), p.interpreter.clone(), p.argv.clone(), p.argv_truncated, p.fetched, p.stdio),
-                    None => (None, None, Vec::new(), false, false, Default::default()),
+                let (image, interpreter, script, argv, argv_truncated, fetched, stdio) = match self.procs.get(&parent) {
+                    Some(p) => (p.image.clone(), p.interpreter.clone(), p.script.clone(), p.argv.clone(), p.argv_truncated, p.fetched, p.stdio),
+                    None => (None, None, None, Vec::new(), false, false, Default::default()),
                 };
                 if !self.procs.contains_key(&f.child) {
                     self.procs.insert(
                         f.child,
-                        Process { key: f.child, parent: None, image, interpreter, argv, argv_truncated, stdio, uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched, fetched_root: false, execed: false, shares: f.shares },
+                        Process { key: f.child, parent: None, image, interpreter, script, argv, argv_truncated, stdio, uid: ev.process.uid, cgroup_id: ev.process.cgroup_id, exited_at_ns: None, fetched, fetched_root: false, execed: false, shares: f.shares },
                     );
                     self.index_pid(f.child);
                 }
@@ -156,6 +169,7 @@ impl ProcessTree {
             EventKind::Exec(x) if x.verdict == Verdict::Allowed => {
                 let key = ev.process.key();
                 let p = self.entry(ev);
+                p.script = script_of_env(p, x);
                 p.image = Some(x.image.clone());
                 p.interpreter = x.interpreter.clone();
                 p.execed = true;

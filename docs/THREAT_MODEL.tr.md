@@ -50,7 +50,7 @@ kullanıcının açtığı cgroup adları, dosya içerikleri, ağdaki adlar.
 | **Uzaktan, bir servis üzerinden** (web shell, reverse shell, indir-çalıştır) | soy ve davranış kuralları; dondurma, öldürme, dosyayı engelleme, portu ya da uzak adresi kapatma | ilk komut çalışır; sunucu sürecinin içinde kalan ve izlenen hiçbir şeye dokunmayan yük görülmez |
 | **Kullanıcı yetkisiyle çalışan zararlı** (infostealer, kötü paket, fidye yazılımı) | tarayıcı sırları, anahtarlıklar ve cüzdanlar sahibi olmayan her programa kapalıdır; kalıcılık yerleri ve belgelerin toplu değiştirilmesi izlenir | okuma izni olan bir program kötüye kullanılabilir (aşağıya bakın); masaüstünde SSH anahtarları ve bulut jetonları yalnızca bildirilir; fidye yazılımı donmadan yaklaşık 20 dosya kaybolur; X11 tuş kaydı görülmez |
 | **Root olmak isteyen yerel kullanıcı** | root veren bir sistem çağrısı olmadan root olan süreç dondurulur | sonrasında hiç program başlatmayan açık görülmez |
-| **Vigil'e saldıran yerel kullanıcı** | süreç ve kullanıcı başına olay bütçesi, ayrılmış halka tampon, sınırlı kuyruklar, sokette kullanıcı başına sınır | kalabalık CPU'da Linux 7 bazı fork olaylarını atlar (ölçülen en çok yaklaşık %1); başkasına karşı yanlış müdahale tetikletmek hakemle sınırlıdır, imkânsız değildir |
+| **Vigil'e saldıran yerel kullanıcı** | süreç ve kullanıcı başına olay bütçesi, ayrılmış halka tampon, sınırlı kuyruklar, sokette kullanıcı başına sınır | kalabalık CPU'da Linux 7 fork olaylarını atlayabilir (en kötü koşuda 1350'de 120; programın altı kopyası izlediğinden beri hiç; bu, kaybı olanaksız değil, düşük olasılıklı yapar); başkasına karşı yanlış müdahale tetikletmek hakemle sınırlıdır, imkânsız değildir |
 | **Root, çekirdek kodu olmadan** | sinyaller, ptrace, Vigil'in BPF nesnelerine erişim ve cgroup'larına yazma reddedilir | `systemctl stop` bilerek çalışır; Vigil'in dosyalarındaki değişiklik bildirilir, **engellenmez**; `vigil.disable=1` ile yeniden başlatma işe yarar ve ancak Vigil yeniden çalışırsa sonradan bildirilir |
 | **Çekirdek denetimi** | olağan dışı yerden modül ve BPF yüklemeleri bildirilir | Vigil yenilir. Kapsam dışı |
 
@@ -61,7 +61,7 @@ verir. "Sonra": müdahaleyi tetikleyen çağrı başarılı olmuştur.
 
 | Müdahale | Ne zaman | Neyi garanti eder | Neyi etmez |
 |---|---|---|---|
-| **Kayıtlı sırrı açtırmama** (tarayıcı sırları, anahtarlıklar, cüzdanlar; sunucuda SSH anahtarları) | önce, `file_open` | kuralın listesinde olmayan program dosya tanıtıcısı alamaz; ortak tanıtıcı tablosu, soket ya da pipe ile aktaracak bir şeyi olmaz. Her denemede, sabit bağlarda, taşınan ve yenisiyle değiştirilen dosyalarda geçerlidir | listedeki programın kötüye kullanılması (eklentileri, `LD_PRELOAD`, uzaktan hata ayıklama, kopyalayıcı olarak `rsync`); sensörden eski süreçler; Vigil'in henüz bilmediği dosyalar (yeni profil: en çok 60 sn; Vigil başlamadan taşınanlar); alt birimin sahibinin aldığı btrfs anlık görüntüsü; listedeki bir programın başka yere yaptığı kopya |
+| **Kayıtlı sırrı açtırmama** (tarayıcı sırları, anahtarlıklar, cüzdanlar; sunucuda SSH anahtarları) | önce, `file_open` | kuralın listesinde olmayan program dosya tanıtıcısı alamaz; ortak tanıtıcı tablosu, soket ya da pipe ile aktaracak bir şeyi olmaz. Her denemede, sabit bağlarda, taşınan ve yenisiyle değiştirilen dosyalarda geçerlidir | listedeki programın kötüye kullanılması (eklentileri, `LD_PRELOAD`, uzaktan hata ayıklama, kopyalayıcı olarak `rsync`; ayrıca başkalarını `PATH` ile bulan programlar: `pass` kuruluysa, başlattığı programlar parola deposunu açabilir); sensörden eski süreçler; Vigil'in henüz bilmediği dosyalar (yeni profil: en çok 60 sn; Vigil başlamadan taşınanlar); alt birimin sahibinin aldığı btrfs anlık görüntüsü; listedeki bir programın başka yere yaptığı kopya |
 | **Exec, çalıştırılabilir eşleme, bind reddi** | önce, ama yalnızca listede olan için | aynı dosya (inode) bir daha çalışmaz, aynı port bir daha açılmaz | ilk çalışma. Değiştirilmiş kopya başka dosyadır |
 | **Exec kapısı** (isteğe bağlı) | önce, en çok 200 ms | hash listesindeki dosya başlamaz | süresinde cevap yoksa izin verir; yorumlayıcıya verilen betikler |
 | **Müdahaleyi reddetme** | önce | Vigil'e karşı sinyal, ptrace, `bpf()` ve cgroup yazmaları başarısız olur | systemd, disk ya da yeniden başlatma üzerinden root |
@@ -118,7 +118,7 @@ mesajlarına bir hash ekler).
 ## Eldeki kanıt
 
 Debian 12/13, Ubuntu 24.04, Fedora 45 ve Arch'ta, 6.1'den 7.x'e çekirdeklerde
-857 host testi ve 87 VM betiği. VM'de program başlatma yaklaşık 30-45 µs uzar;
+858 host testi ve 87 VM betiği. VM'de program başlatma yaklaşık 30-45 µs uzar;
 boştaki servisler toplam bir CPU'nun yaklaşık %1'ini ve 140-160 MiB bellek
 kullanır (son düzeltmelerden kısa süre önce ölçüldü). Ölçülmüş yanlış alarm
 oranı, gerçek zararlı aileleriyle test ve başka araçlarla karşılaştırma yok.

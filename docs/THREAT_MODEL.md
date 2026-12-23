@@ -50,7 +50,7 @@ namespace, names of user-created cgroups, file contents, network names.
 | **Remote, through a service** (web shell, reverse shell, download and run) | rules on descent and behaviour; freeze, kill, deny the file, block the port or remote address | the first command runs; a payload that stays inside the server process and touches nothing watched is not seen |
 | **Malware running as the user** (infostealer, bad package, ransomware) | refuses browser secrets, keyrings and wallets to every program that does not own them; watches persistence places and mass rewriting of documents | a program that is allowed to read can be misused (see below); SSH keys on desktops and cloud tokens are only reported; about 20 files are lost before a ransomware freeze; X11 key logging is not seen |
 | **Local user who wants root** | a process that becomes root without a system call that grants it is frozen | an exploit that never starts a program afterwards is missed |
-| **Local user against Vigil** | event budgets per process and per user, reserved ring buffer, bounded queues, limits per user on the socket | on a crowded CPU, Linux 7 skips some fork events (up to about 1 % measured); wrongly triggering a response against someone else is limited by the arbiter, not ruled out |
+| **Local user against Vigil** | event budgets per process and per user, reserved ring buffer, bounded queues, limits per user on the socket | Linux 7 can skip fork events on a crowded CPU (120 of 1350 in the worst run; none since six copies of the program watch for them, which makes a loss unlikely, not impossible); wrongly triggering a response against someone else is limited by the arbiter, not ruled out |
 | **Root, without kernel code** | signals, ptrace, access to Vigil's BPF objects and writes to its cgroups are refused | `systemctl stop` works by design; changes to Vigil's files are reported, **not** refused; a reboot with `vigil.disable=1` works and is reported only afterwards, if Vigil starts again |
 | **Kernel control** | module and BPF loads from unusual places are reported | Vigil is defeated. Out of scope |
 
@@ -61,7 +61,7 @@ Only in enforce mode. "Before" means the kernel answers inside the system call;
 
 | Response | When | What it guarantees | What it does not |
 |---|---|---|---|
-| **Refuse a saved secret** (browser secrets, keyrings, wallets; SSH keys on servers) | before, `file_open` | a program outside the rule's list gets no descriptor, so there is nothing to pass on over a shared descriptor table, a socket or a pipe. Holds for every try, for hard links, and for files moved away or replaced by a new one | misuse of a listed program (its plugins, `LD_PRELOAD`, remote debugging, `rsync` as a copier); processes older than the sensor; files Vigil does not know yet (a new profile: up to 60 s; moved away before Vigil started); a btrfs snapshot taken by the owner of the subvolume; a copy that a listed program made elsewhere |
+| **Refuse a saved secret** (browser secrets, keyrings, wallets; SSH keys on servers) | before, `file_open` | a program outside the rule's list gets no descriptor, so there is nothing to pass on over a shared descriptor table, a socket or a pipe. Holds for every try, for hard links, and for files moved away or replaced by a new one | misuse of a listed program (its plugins, `LD_PRELOAD`, remote debugging, `rsync` as a copier, and programs that find others through `PATH`: where `pass` is installed, what it starts may open the password store); processes older than the sensor; files Vigil does not know yet (a new profile: up to 60 s; moved away before Vigil started); a btrfs snapshot taken by the owner of the subvolume; a copy that a listed program made elsewhere |
 | **Refuse exec, executable mapping, bind** | before, but only for what is already on a list | this very file (inode) does not run again, this port is not bound again | the first run. A changed copy is another file |
 | **Exec gate** (optional) | before, at most 200 ms | a file on a hash list does not start | allows without an answer in time; scripts given to an interpreter |
 | **Refuse interference** | before | signals, ptrace, `bpf()` and cgroup writes against Vigil fail | root through systemd, the disk or a reboot |
@@ -115,7 +115,7 @@ it, but root can rewrite the whole chain unless a hash was sent elsewhere
 
 ## Evidence so far
 
-857 host tests and 87 VM scripts on Debian 12/13, Ubuntu 24.04, Fedora 45 and
+858 host tests and 87 VM scripts on Debian 12/13, Ubuntu 24.04, Fedora 45 and
 Arch, kernels 6.1 to 7.x. In a VM, starting a program costs about 30 to 45 µs
 more; the idle services use about 1 % of one CPU and 140 to 160 MiB together
 (measured shortly before the last fixes). There is no measured false-positive

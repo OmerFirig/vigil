@@ -292,3 +292,53 @@ fn a_refused_open_says_so() {
     let f = w.run(e);
     assert!(!rule(&f, "browser_secrets_read").unwrap().evidence.iter().any(|(k, _)| k == "open"));
 }
+
+/// `path`, a script beginning with `#!/usr/bin/env <name>`: the exec of the
+/// script, then the one env does.
+fn env_script(w: &mut World, pid: u32, path: &str, env: &str, then: &str, argv: &[&str]) {
+    w.run(ev(k(21), USER_CG, EventKind::Fork(ForkEvent { child: k(pid), shares: false })));
+    let mut first = vec![env, "x", path];
+    first.extend(&argv[2..]);
+    w.run(ev(k(pid), USER_CG, EventKind::Exec(ExecEvent {
+        filename: path.into(),
+        image: image(path, 501),
+        interpreter: Some(image(env, 502)),
+        argv: first.iter().map(|s| s.to_string()).collect(),
+        argv_truncated: false,
+        parent: k(21),
+        verdict: Verdict::Allowed,
+        stdin: Default::default(),
+        stdout: Default::default(),
+    })));
+    exec(w, pid, 21, then, argv, USER_CG);
+}
+
+#[test]
+fn a_script_started_through_env_is_still_that_script() {
+    const STORE: &str = "/home/u/.password-store/email";
+    let world = |path: &str, env: &str, then: &str| {
+        let mut w = World::new(Profile::Desktop);
+        terminal(&mut w);
+        env_script(&mut w, 30, path, env, then, &["bash", path, "ls"]);
+        w
+    };
+    let mut w = world("/usr/bin/pass", "/usr/bin/env", "/usr/bin/bash");
+    assert!(open_file(&mut w, 30, STORE, "keyrings", false).is_empty(), "pass itself");
+    exec(&mut w, 31, 30, "/usr/bin/git", &["git", "log"], USER_CG);
+    assert!(open_file(&mut w, 31, STORE, "keyrings", false).is_empty(), "what pass starts");
+
+    // Another script, a program env found elsewhere, another env.
+    for (path, env, then) in [
+        ("/home/u/pass", "/usr/bin/env", "/usr/bin/bash"),
+        ("/usr/bin/pass", "/usr/bin/env", "/home/u/fake/bash"),
+        ("/usr/bin/pass", "/usr/bin/bash", "/usr/bin/python3.12"),
+    ] {
+        let mut w = world(path, env, then);
+        assert_eq!(acts(&open_file(&mut w, 30, STORE, "keyrings", false), "keyring_read"), [F], "{path} {env} {then}");
+    }
+    // The name lasts for that one program: not for its next exec, and not for
+    // an exec by a child.
+    let mut w = world("/usr/bin/pass", "/usr/bin/env", "/usr/bin/bash");
+    exec(&mut w, 30, 21, "/usr/bin/python3.12", &["python3", "x.py"], USER_CG);
+    assert_eq!(acts(&open_file(&mut w, 30, STORE, "keyrings", false), "keyring_read"), [F]);
+}

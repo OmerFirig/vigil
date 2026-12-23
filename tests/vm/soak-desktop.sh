@@ -17,12 +17,24 @@ sleep 3
 step() { echo "== $1"; shift; "$@" >/tmp/step.log 2>&1 && echo ok || { echo "rc=$?"; tail -3 /tmp/step.log | cut -c1-200; }; }
 # As a desktop user: no terminal above, like a graphical program.
 u() { timeout 100 systemd-run --quiet --wait --collect --pipe --uid=1800 -p WorkingDirectory=$U -E HOME=$U bash -c "$1"; }
-step pacman pacman -S --noconfirm --needed imagemagick p7zip zip unzip git gcc make nodejs npm pnpm yarn python-pip uv rust llvm-libs ruby ruby-rdoc rsync podman gdb strace ffmpeg libreoffice-still fakeroot debugedit 
+step pacman pacman -S --noconfirm --needed imagemagick p7zip zip unzip git gcc make nodejs npm pnpm yarn python-pip uv rust llvm-libs ruby ruby-rdoc rsync podman gdb strace ffmpeg libreoffice-still fakeroot debugedit gnupg pass pwgen 
 # What a package's scripts must not touch, and ordinary ones do not.
 install -d -o vigiluser -g vigiluser $U/.aws $U/.ssh $U/.docker $U/.cargo
 echo '[default]' >$U/.aws/credentials; echo key >$U/.ssh/id_ed25519; echo '{}' >$U/.docker/config.json; echo 'loglevel=warn' >$U/.npmrc; : >$U/.cargo/credentials.toml
 chown -R vigiluser: $U/.aws $U/.ssh $U/.docker $U/.cargo $U/.npmrc
 step photos u 'rm -rf pics docs docs2 a.zip b.7z; mkdir -p pics docs; for i in $(seq 90); do magick -size 64x64 xc:red pics/$i.png; magick -size 32x32 xc:blue pics/$i.jpg; done; for i in $(seq 40); do head -c 4000 /dev/urandom >docs/$i.docx; head -c 4000 /dev/urandom >docs/$i.pdf; head -c 4000 /dev/urandom >docs/$i.xlsx; done'
+# The owners of saved secrets: the kernel refuses these files to others. In a
+# store that exists only since a moment, and in one Vigil has looked at.
+secrets() { u 'export GNUPGHOME=$HOME/.gnupg; set -e
+    gpg --batch --quiet --passphrase "" --quick-gen-key "soak'$1' <soak'$1'@example.org>" default default never
+    echo hi | gpg --batch --quiet --default-key soak'$1'@example.org --clearsign | gpg --batch --quiet --verify
+    pass init soak'$1'@example.org; pass git init; pass generate -n web/mail'$1' 12; pass show web/mail'$1'; pass ls
+    pass git log --oneline; pass cp web/mail'$1' web/copy'$1'; pass rm -f web/copy'$1'; gpg --batch --armor --export-secret-keys >/dev/null; gpgconf --kill all'; }
+step secrets-new secrets 1
+sleep 62
+step secrets-known secrets 2
+# A backup of them unpacked again, by programs that made the files.
+step secrets-restore u 'mkdir -p ~/.electrum/wallets && printf x | tee ~/.electrum/wallets/w >/dev/null'
 # Old enough to count as the user's own files.
 sleep 125
 step mogrify u 'mogrify -resize 50% pics/*.png pics/*.jpg'
@@ -61,4 +73,5 @@ for c in $(V cases | awk '$1 ~ /^[0-9]+$/ {print $1}'); do echo "--- case $c"; V
 echo "== gate"; systemctl show -p NRestarts -p ActiveState vigil-execgate; journalctl -u vigil-execgate -o cat --no-pager | sort | uniq -c | sort -rn | head -20
 (( $(systemctl show -p NRestarts --value vigil-execgate) == 0 )) || fail "the gate ended by itself"
 echo "== alarms"; V decisions -n 400 | grep -i alarm | tail -10
+no=$(V events -n 4000 --json | grep '"type":"file_access"' | grep '"denied":true' | cut -c1-600); [[ -z $no ]] || fail "an owner of a secret was refused"
 grep -qE "freeze|kill" <<<"$(V actions)" && fail "something was stopped"; pass

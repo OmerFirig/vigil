@@ -113,7 +113,7 @@ More, with the reasons: [threat model](docs/THREAT_MODEL.md).
 ## Tests
 
 ```bash
-cargo test --workspace         # 857 tests, no root needed
+cargo test --workspace         # 858 tests, no root needed
 vm/provision.sh debian13       # once: prepares a VM image
 vm/run-tests.sh debian13       # 86 scripts in a throw-away QEMU VM
 ```
@@ -253,7 +253,7 @@ Nedenleriyle birlikte: [tehdit modeli](docs/THREAT_MODEL.tr.md).
 ### Testler
 
 ```bash
-cargo test --workspace         # 857 test, root gerekmez
+cargo test --workspace         # 858 test, root gerekmez
 vm/provision.sh debian13       # bir kez: VM imajını hazırlar
 vm/run-tests.sh debian13       # tek kullanımlık QEMU VM'de 86 betik
 ```

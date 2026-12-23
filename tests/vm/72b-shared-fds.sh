@@ -14,6 +14,7 @@ S="$D/cookies.sqlite"
 W=$H/.electrum/wallets/w
 P=$H/.password-store/mail.gpg
 mkdir -p "$D" "$(dirname "$W")" "$(dirname "$P")"
+mkdir -p "$(dirname "$P")/web" # a directory in it: the sensor looks inside
 for f in "$S" "$W" "$P"; do echo top-secret >"$f"; done
 cat >$H/fd.py <<'PY'
 import ctypes, os, signal, socket, sys, time
@@ -55,11 +56,12 @@ say("loot", data.decode())
 time.sleep(300)
 PY
 # The programs that may: a browser, a wallet that is a script, a password
-# manager that is a script and starts others.
+# manager that is a script and starts others. pass(1) begins with
+# `#!/usr/bin/env bash`: two execs, and the second one is of bash.
 [[ -e /usr/lib/firefox || -e /usr/bin/electrum || -e /usr/bin/pass || -e /opt/zen ]] && fail "a stand-in's place is taken"
 mkdir -p /usr/lib/firefox && cp "$(readlink -f "$(command -v python3)")" /usr/lib/firefox/firefox
 printf '#!%s\nimport os\nprint(open("%s").read(), flush=True)\nif os.fork() == 0:\n    print("child", open("%s").read(), flush=True)\nelse:\n    os.wait()\n' "$(readlink -f "$(command -v python3)")" "$W" "$W" >/usr/bin/electrum
-printf '#!/bin/bash\ncat "%s"\nbash -c "cat \\"%s\\"; true"\n' "$P" "$P" >/usr/bin/pass
+printf '#!/usr/bin/env bash\ncat "%s"\nread -r line <"%s"; echo "$line"\nbash -c "cat \\"%s\\"; true"\n' "$P" "$P" "$P" >/usr/bin/pass
 chmod 755 /usr/bin/electrum /usr/bin/pass
 chown -R $U:$U "$H"
 
@@ -92,8 +94,16 @@ got=$(as_user /usr/lib/firefox/firefox -c "import os; print(open('$S').read(), f
 [[ $(grep -c top-secret <<<"$got") == 2 ]] || fail "the browser stand-in: $got"
 got=$(as_user /usr/bin/electrum 2>&1)
 [[ $(grep -c top-secret <<<"$got") == 2 ]] || fail "the wallet script: $got"
-got=$(as_user /usr/bin/pass 2>&1)
-[[ $(grep -c top-secret <<<"$got") == 2 ]] || fail "the password manager: $got"
+got=$(timeout -s KILL 5 runuser -u $U -- /usr/bin/pass 2>&1)
+[[ $(grep -c top-secret <<<"$got") == 3 ]] || fail "the password manager: $got"
+# env starts what PATH names: only a program from its own directory counts as
+# the script, and only for the script env was started for.
+mkdir -p $H/fake && printf '#!%s\nimport sys\nprint(open("%s").read())\n' "$(readlink -f "$(command -v python3)")" "$P" >$H/fake/bash && chmod 755 $H/fake/bash
+got=$(thief env PATH=$H/fake:/usr/bin /usr/bin/pass 2>&1)
+grep -q top-secret <<<"$got" && fail "a false bash passed for the password manager"
+printf '#!/usr/bin/env bash\nread -r line <"%s"; echo "$line"\n' "$P" >$H/pass && chmod 755 $H/pass
+got=$(thief $H/pass 2>&1)
+grep -q top-secret <<<"$got" && fail "a script called pass passed for the password manager"
 
 bad=""
 for way in clone_files socket pipe; do
@@ -179,6 +189,16 @@ as_user mv $H/out.d/m/firefox/a.default/cookies.sqlite "$S"
 mkdir -p /opt/zen && cp /usr/lib/firefox/firefox /opt/zen/zen-bin
 may() { thief /opt/zen/zen-bin -c "open('$S')" >/dev/null 2>&1; }
 wait_until 12 may || fail "a new browser stays shut out: $(V decisions -n 3)"
+
+# Vigil's own look at the homes is no finding.
+V events -n 4000 --json >/tmp/ev72b.json
+python3 - "$(systemctl show -p MainPID --value vigil-sensor)" <<'PY' || fail "the sensor reported itself"
+import json, sys
+evs = [json.loads(l)["event"] for l in open("/tmp/ev72b.json") if l.strip()]
+own = [e["path"] for e in evs if e["type"] == "file_access" and e["process"]["pid"] == int(sys.argv[1])]
+print(f"opens reported of the sensor itself: {len(own)} {own[:3]}")
+sys.exit(bool(own))
+PY
 
 V status | grep -i -A2 "mode" | head -3
 V mode shadow >/dev/null || fail "mode shadow"

@@ -337,7 +337,7 @@ impl Module for DslModule {
         };
         let (current, prior, exec_parent, reexec) = match &ev.kind {
             EventKind::Exec(x) => {
-                let cur = View { image: Some(&x.image), interpreter: x.interpreter.as_ref(), argv: &x.argv, argv_truncated: x.argv_truncated, uid: ev.process.uid, fetched: prior_proc.is_some_and(|p| p.fetched), stdio: (x.stdin, x.stdout) };
+                let cur = View { image: Some(&x.image), interpreter: x.interpreter.as_ref(), script: None, argv: &x.argv, argv_truncated: x.argv_truncated, uid: ev.process.uid, fetched: prior_proc.is_some_and(|p| p.fetched), stdio: (x.stdin, x.stdout) };
                 let same = |p: &crate::tree::Process| {
                     p.image.as_ref().is_some_and(|i| i.file.same_inode(&x.image.file))
                 };

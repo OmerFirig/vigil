@@ -77,6 +77,7 @@ struct guard_who {
 	struct ran above[3]; /* the programs of its parent and the two before */
 	struct vigil_inode_key net; /* kept off the network by this entry of DENY_NET (ino 0: none) */
 	__u64 old;	     /* descends, without an exec, from a process older than the sensor */
+	struct vigil_watch_key env; /* `self` is a script that env(1), in this directory, is about to start */
 };
 
 struct {
@@ -1483,6 +1484,24 @@ int BPF_PROG(vigil_guard_exec, struct linux_binprm *bprm, int ret)
 	return 0;
 }
 
+/* Does the script being executed begin with `#!/usr/bin/env`? By the name it
+ * gives: the file can be a program of many names (coreutils). */
+static __always_inline int by_env(struct linux_binprm *bprm)
+{
+	const char *interp = BPF_CORE_READ(bprm, interp);
+	char name[13] = {};
+
+	if (interp == BPF_CORE_READ(bprm, filename))
+		return 0;
+	if (bpf_probe_read_kernel_str(name, sizeof(name), interp) == 13 && !__builtin_memcmp(name, "/usr/bin/env", 12)) {
+		char more = 1;
+
+		/* 13 is also what a longer name gives. */
+		return !bpf_probe_read_kernel(&more, 1, interp + 12) && !more;
+	}
+	return !__builtin_memcmp(name, "/bin/env", 9);
+}
+
 SEC("lsm/bprm_committed_creds")
 void BPF_PROG(vigil_guard_commit, struct linux_binprm *bprm)
 {
@@ -1496,11 +1515,22 @@ void BPF_PROG(vigil_guard_commit, struct linux_binprm *bprm)
 	if (net_off(t, &rule))
 		net_mark(t, &rule);
 	if (w) {
+		struct vigil_watch_key env = w->env;
+		struct ran now = {};
+
 		w->old = 0;
+		__builtin_memset(&w->env, 0, sizeof(w->env));
 		if (r)
-			w->self = *r;
+			now = *r;
 		else
-			program_of(BPF_CORE_READ(bprm, file), &w->self);
+			program_of(BPF_CORE_READ(bprm, file), &now);
+		if (by_env(bprm))
+			watch_key(BPF_CORE_READ(bprm, file, f_path.dentry, d_parent, d_inode), &w->env);
+		/* What env starts for a script is that script's interpreter, if it
+		 * comes from env's own directory: PATH is the user's. */
+		if (!env.ino || now.program.dir.ino != env.ino || now.program.dir.dev != env.dev ||
+		    BPF_CORE_READ(bprm, interp) != BPF_CORE_READ(bprm, filename))
+			w->self = now;
 	}
 	bpf_map_delete_elem(&GUARD_EXEC, &key);
 }
@@ -1778,6 +1808,13 @@ static __always_inline int watch_check(struct file *file)
 			return 0;
 	}
 	refused = guard_refuses(VIGIL_WATCH_GUARD(w->flags));
+	if (!refused && !write) {
+		__u32 tgid = bpf_get_current_pid_tgid() >> 32;
+
+		/* The sensor's own look at the homes. */
+		if (bpf_map_lookup_elem(&PROTECT, &tgid))
+			return 0;
+	}
 	/* Who makes the file (a backup unpacked) learns nothing from it. */
 	if (VIGIL_WATCH_GUARD(w->flags) && (BPF_CORE_READ(file, f_mode) & 0x100000 /* FMODE_CREATED */)) {
 		guard_note(inode, w, dir);

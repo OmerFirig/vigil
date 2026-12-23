@@ -24,6 +24,12 @@ closes this.
   The identity is noted at each exec in task storage and inherited in
   `lsm/task_alloc`, with the programs of three generations of parents.
 - The first file of an exec counts (the script, not its interpreter), as in rules.
+- A script that begins with `#!/usr/bin/env` makes two execs, and the second is
+  of the interpreter alone. It keeps the script's identity if it comes from
+  env's own directory (`guard_who.env`, `Process::script`). Without this,
+  `pass` was refused and frozen in enforce mode; the soak of a desktop found it,
+  no test had, because the stand-in began with `#!/bin/bash`.
+- The sensor's own look into guarded directories is not reported.
 - Never refused: PID 1, kernel threads, Vigil's daemons, processes older than the
   sensor (nobody saw what they executed) and their children until an exec.
 - Fail-open: core renews the guard every minute; without it, it ends after three.
@@ -48,6 +54,8 @@ closes this.
   the fork tracepoint, which Linux 7 skips on a crowded CPU. In the test of
   `26-deny-net.sh` 172 and 194 of 1600 processes came out free; with
   `lsm/task_alloc` none.
+- **Lost forks:** two copies of the fork program still lost 18 to 29 of 1350
+  under load, and 120 once. With six copies: none.
 - **The scanner could be frozen by anybody:** it opens the files a script gets as
   arguments, and its own unit, in `/vigil.slice`, was not trusted as a service.
   A script with a cookie file as argument was enough. Vigil's units count now.
@@ -70,5 +78,6 @@ Files moved away before the sensor started, or while it restarted, are unknown.
 A user who owns a btrfs subvolume can take a snapshot of it: its files are others.
 
 A listed program can be misused: a plugin, `LD_PRELOAD`, `--remote-debugging-port`,
-`rsync` run by the thief, an editor started by `pass edit`. SSH keys on desktops
+`rsync` run by the thief, an editor started by `pass edit`, a false `gpg` that
+`pass` finds through `PATH`. SSH keys on desktops
 and cloud tokens stay notifications: too many programs read them.
