@@ -1169,16 +1169,18 @@ static __always_inline void fork_done(struct task_struct *parent, struct task_st
 {
 	struct vigil_task_record *r;
 
-	/* The child has not run yet: doing this twice changes nothing. */
-	fork_creds(parent, child);
-	if (BPF_CORE_READ(child, pid) == BPF_CORE_READ(child, tgid)) {
-		struct vigil_inode_key rule = {};
+	struct vigil_inode_key rule = {};
 
-		if (net_off(parent, &rule))
-			net_mark(child, &rule);
-	}
-	if (BPF_CORE_READ(child, pid) != BPF_CORE_READ(child, tgid) || reported(VIGIL_KIND_FORK, child))
+	/* A thread: the child has not run yet, doing this twice changes nothing. */
+	if (BPF_CORE_READ(child, pid) != BPF_CORE_READ(child, tgid)) {
+		fork_creds(parent, child);
 		return;
+	}
+	if (reported(VIGIL_KIND_FORK, child))
+		return;
+	fork_creds(parent, child);
+	if (net_off(parent, &rule))
+		net_mark(child, &rule);
 	r = bpf_ringbuf_reserve(&EVENTS, sizeof(*r), 0);
 	if (!r) {
 		drop(VIGIL_KIND_FORK);
@@ -1192,19 +1194,23 @@ static __always_inline void fork_done(struct task_struct *parent, struct task_st
 	bpf_ringbuf_submit(r, 0);
 }
 
-SEC("tp_btf/sched_process_fork")
-int BPF_PROG(vigil_fork, struct task_struct *parent, struct task_struct *child)
-{
-	fork_done(parent, child);
-	return 0;
-}
+#define FORK_PROG(name)                                                                      \
+	SEC("tp_btf/sched_process_fork")                                                     \
+	int BPF_PROG(name, struct task_struct *parent, struct task_struct *child)            \
+	{                                                                                    \
+		fork_done(parent, child);                                                    \
+		return 0;                                                                    \
+	}
 
-SEC("tp_btf/sched_process_fork")
-int BPF_PROG(vigil_fork_2, struct task_struct *parent, struct task_struct *child)
-{
-	fork_done(parent, child);
-	return 0;
-}
+/* The kernel skips a program that is unfinished on this CPU, in a task that
+ * was preempted. One more such task for every copy: a fork is lost only when
+ * all of them are unfinished. The first to run reports, the others return. */
+FORK_PROG(vigil_fork)
+FORK_PROG(vigil_fork_2)
+FORK_PROG(vigil_fork_3)
+FORK_PROG(vigil_fork_4)
+FORK_PROG(vigil_fork_5)
+FORK_PROG(vigil_fork_6)
 
 /* The last thread of a process exited. `p` need not be the current task. */
 static __always_inline void exit_done(struct task_struct *p, int gone)
