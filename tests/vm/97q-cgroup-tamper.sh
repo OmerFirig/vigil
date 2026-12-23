@@ -35,9 +35,11 @@ ionice -c 3 -p "$core" 2>/dev/null && fail "ionice"
 # Nor a root service that names systemd's own helper as its /proc/self/exe.
 if [[ -e /usr/lib/systemd/systemd-executor ]]; then
     install -m 644 "$(dirname "$0")/fixtures/disguise.py" /run/vt-disguise.py
-    systemd-run -q --wait --pipe /lib64/ld-linux-x86-64.so.2 "$(readlink -f "$(command -v python3)")" /run/vt-disguise.py /usr/lib/systemd/systemd-executor \
-        "open('$C/cpu.max', 'w').write('max'); print('written')" >/tmp/vt-disguise.log 2>&1
-    rm -f /run/vt-disguise.py
+    # Through a shell: Fedora's SELinux refuses systemd a direct exec of ld.so,
+    # and a descriptor of a file in /tmp (hence the cat).
+    echo "exec /lib64/ld-linux-x86-64.so.2 $(readlink -f "$(command -v python3)") /run/vt-disguise.py /usr/lib/systemd/systemd-executor \"open('$C/cpu.max', 'w').write('max'); print('written')\"" >/run/vt-disguise.sh
+    systemd-run -q --wait --pipe sh /run/vt-disguise.sh 2>&1 | cat >/tmp/vt-disguise.log
+    rm -f /run/vt-disguise.py /run/vt-disguise.sh
     grep -q "exe is /usr/lib/systemd/systemd-executor" /tmp/vt-disguise.log || fail "no disguise: $(cat /tmp/vt-disguise.log)"
     grep -q written /tmp/vt-disguise.log && fail "a service disguised as systemd's helper writes Vigil's limits"
 fi
