@@ -571,9 +571,12 @@ static __always_inline void fill_header(struct vigil_event *e, __u8 kind);
  * unprivileged user therefore has a budget on the critical ring; past it,
  * their records take the bulk ring. Nothing is hidden (limiting the reports
  * themselves would let a user bind unseen after a flood), and the critical
- * ring keeps room for everyone else. */
+ * ring keeps room for everyone else. The budget grows with time, also while
+ * user space is too busy to read: the last quarter of the ring is therefore
+ * root's, whatever the budgets say. */
 #define USER_BURST (2u << 20)      /* bytes: half of the ring */
 #define USER_NS_PER_BYTE 500       /* refill: 2 MB/s, about 800 execs/s */
+#define USERS_MAX_FILL (3u << 20)  /* bytes waiting in the ring */
 
 struct user_budget {
 	__u64 bytes;
@@ -613,6 +616,8 @@ static __always_inline int critical_budget(__u32 size)
 
 	if (uid == 0)
 		return 1;
+	if (bpf_ringbuf_query(&CRITICAL, BPF_RB_AVAIL_DATA) > USERS_MAX_FILL)
+		return 0;
 	now = bpf_ktime_get_boot_ns();
 	u = bpf_map_lookup_elem(&USER_BUDGET, &uid);
 	if (!u) {
