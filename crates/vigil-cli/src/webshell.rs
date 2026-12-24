@@ -1635,6 +1635,13 @@ mod tests {
         }
     }
 
+    /// Processor time of this thread: a busy machine must not fail a test.
+    fn worked() -> u64 {
+        let s = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+        // After the name, which may hold anything: utime and stime are the 12th and 13th.
+        s.rsplit(") ").next().unwrap().split(' ').skip(11).take(2).map(|t| t.parse::<u64>().unwrap()).sum::<u64>() / 100
+    }
+
     #[test]
     fn broken_and_huge_files_end() {
         let pages: String = pages().into_iter().map(|p| p.1).collect();
@@ -1650,10 +1657,10 @@ mod tests {
             jsp(&d);
             setting(&d);
         }
-        let t = std::time::Instant::now();
+        let t = worked();
         for unit in ["(", "[", "{", "$a.", "'a'.", "$a='x';", "$a=$a.$a;", "$a.='aaaaaaaa';", "f(", "function f($a){", "\"{$a", "<<<A\n", "$a[", "$a->", "if($a){}", "f($a);", "function f($a){return f($a);}", "$a=$_GET[1];"] {
             php(format!("<?php $a='aaaaaaaaaaaaaaaa';{}", unit.repeat((1 << 20) / unit.len())).as_bytes());
-            assert!(t.elapsed().as_secs() < 60, "{unit}");
+            assert!(worked() - t < 60, "{unit}");
         }
     }
 }

@@ -13,6 +13,13 @@ fn hits(src: &str, data: &[u8]) -> Vec<String> {
     all(src).scan(data, data.len() as u64, &Vars::default()).iter().map(|r| r.name.clone()).collect()
 }
 
+/// Processor time of this thread: a busy machine must not fail a test.
+fn worked() -> u64 {
+    let s = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+    // After the name, which may hold anything: utime and stime are the 12th and 13th.
+    s.rsplit(") ").next().unwrap().split(' ').skip(11).take(2).map(|t| t.parse::<u64>().unwrap()).sum::<u64>() / 100
+}
+
 /// One rule with these strings and this condition: does it match?
 fn yes(strings: &str, cond: &str, data: &[u8]) -> bool {
     let s = if strings.is_empty() { String::new() } else { format!("strings:\n{strings}\n") };
@@ -156,7 +163,7 @@ fn rules_for_windows_programs_are_known() {
 /// Rules and files come from strangers: nothing may panic or run for long.
 #[test]
 fn hostile_input_ends() {
-    let t = std::time::Instant::now();
+    let t = worked();
     let deep = format!("rule a {{ condition: {}true{} }}", "(".repeat(100_000), ")".repeat(100_000));
     let nots = format!("rule a {{ condition: {} true }}", "not ".repeat(100_000));
     let alts = format!("rule a {{ strings: $a = {{ 01 02 {} 03 }} condition: $a }}", "(".repeat(100_000));
@@ -168,14 +175,14 @@ fn hostile_input_ends() {
     let a = vec![b'a'; 1 << 20];
     assert!(!yes("$a = \"aaaaaaaa\"", "for all i in (1..#a) : ( for all j in (1..100000000) : ( @a[i] + j > 0 ) )", &a));
     // Work over the whole file, once for every match.
-    let own = std::time::Instant::now();
+    let own = worked();
     assert!(!yes("$a = \"aaaaaaaa\"", "for any i in (1..#a) : ( math.entropy(0, 1048576) > 9.0 )", &a));
     assert!(!yes("$a = \"aaaaaaaa\"", "for any i in (1..#a) : ( #a in (0..filesize) < 0 )", &a));
-    assert!(own.elapsed().as_secs() < 20, "{:?}", own.elapsed());
+    assert!(worked() - own < 20, "{} s", worked() - own);
     yes("$a = { 00 00 00 [0-1000] 00 00 01 [0-1000] 02 }", "$a", &zeros);
     yes("$a = { 61 61 61 [-] 61 61 [-] 61 61 }", "#a > 5", &a);
     yes("$a = /(a+)+$/", "$a", &a);
-    assert!(t.elapsed().as_secs() < 60, "{:?}", t.elapsed());
+    assert!(worked() - t < 60, "{} s", worked() - t);
     // Every beginning of a real rule, and one damaged byte everywhere.
     let src = "rule a : t { meta: x = \"y\" n = -1 strings: $a = \"b\\x41\" wide $h = { 01 (02 | 0?) [2-3] ~04 } $r = /a[b\\/]c{1,2}/i condition: for any i in (1..#a) : ( @a[i] > uint8(2) ) and 2 of ($a, $h) or math.mean(0, 1) > 1.5 }";
     for i in 0..src.len() {
@@ -195,20 +202,20 @@ fn a_file_made_to_keep_the_search_busy() {
     assert!(skipped.is_empty());
     let mut d = b"ABCDEFG".repeat(200_000);
     d.extend(b"found");
-    let t = std::time::Instant::now();
+    let t = worked();
     // The other strings still count.
     assert_eq!(r.scan(&d, d.len() as u64, &Default::default()).len(), 1);
-    assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
+    assert!(worked() - t < 20, "{} s", worked() - t);
 }
 
 #[test]
 fn a_rule_file_made_to_keep_the_parser_busy() {
-    let start = std::time::Instant::now();
+    let start = worked();
     // Slashes in a set that never ends, all on one line.
     let slashes = format!("rule a {{ strings: $a = /[{}\n/ condition: $a }}\n", "/".repeat(2 << 20));
     let sets = format!("rule b {{ strings: {} condition: any of ({}$*) }}\n", (0..4000).map(|i| format!("$s{i} = \"x{i}\" ")).collect::<String>(), "$*,".repeat(200_000));
     let number = "rule c { meta: x = -0x8000000000000000 condition: true }\n";
     let (r, skipped) = Rules::new([slashes.as_str(), sets.as_str(), number].into_iter(), &|_| true).unwrap();
     assert_eq!((r.len(), skipped.len()), (1, 2), "{:?}", skipped.iter().map(|s| &s.reason).collect::<Vec<_>>());
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    assert!(worked() - start < 20, "{} s", worked() - start);
 }

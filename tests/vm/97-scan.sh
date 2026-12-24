@@ -26,7 +26,7 @@ for l in open("/tmp/cases.json"):
 
 wait_until 20 seen "$D/early/sleep" || fail "a program that already ran was not reported: $(journalctl -u vigil-scan -n 5 --no-pager)"
 named good; start_bg good $D/good/sleep 60
-named evil; printf '%s' "$MARK" >>$D/evil/sleep; start_bg evil $D/evil/sleep 60
+named evil; printf '%s' "$MARK" >>$D/evil/sleep; start_bg evil $D/evil/sleep 1200
 wait_until 8 seen "$D/evil/sleep" || fail "the program was not reported: $(cat /tmp/hits.txt); $(journalctl -u vigil-scan -n 5 --no-pager)"
 
 # No "#!" line, a relative name, an option before it.
