@@ -50,7 +50,7 @@ kullanıcının açtığı cgroup adları, dosya içerikleri, ağdaki adlar.
 | **Uzaktan, bir servis üzerinden** (web shell, reverse shell, indir-çalıştır) | soy ve davranış kuralları; dondurma, öldürme, dosyayı engelleme, portu ya da uzak adresi kapatma | ilk komut çalışır; sunucu sürecinin içinde kalan ve izlenen hiçbir şeye dokunmayan yük görülmez |
 | **Kullanıcı yetkisiyle çalışan zararlı** (infostealer, kötü paket, fidye yazılımı) | tarayıcı sırları, anahtarlıklar ve cüzdanlar sahibi olmayan her programa kapalıdır; kalıcılık yerleri ve belgelerin toplu değiştirilmesi izlenir | okuma izni olan bir program kötüye kullanılabilir (aşağıya bakın); masaüstünde SSH anahtarları ve bulut jetonları yalnızca bildirilir; fidye yazılımı donmadan yaklaşık 20 dosya kaybolur; X11 tuş kaydı görülmez |
 | **Root olmak isteyen yerel kullanıcı** | root veren bir sistem çağrısı olmadan root olan süreç dondurulur | sonrasında hiç program başlatmayan açık görülmez |
-| **Vigil'e saldıran yerel kullanıcı** | süreç ve kullanıcı başına olay bütçesi, ayrılmış halka tampon, sınırlı kuyruklar, sokette kullanıcı başına sınır | kalabalık CPU'da Linux 7 fork olaylarını atlayabilir (en kötü koşuda 1350'de 120; programın altı kopyası izlediğinden beri hiç; bu, kaybı olanaksız değil, düşük olasılıklı yapar); başkasına karşı yanlış müdahale tetikletmek hakemle sınırlıdır, imkânsız değildir |
+| **Vigil'e saldıran yerel kullanıcı** | süreç ve kullanıcı başına olay bütçesi, ayrılmış halka tampon, sınırlı kuyruklar, sokette kullanıcı başına sınır | kalabalık CPU'da Linux 7 izleme programlarını atlar ([nedeni](KERNEL_NOTES.md#1-a-preempted-tracing-program-hides-events-of-other-tasks)); atlanan fork, çocuk süreç ilk kez dosya açtığında, soket kullandığında ya da program çalıştırdığında bildirilir. Bunların hiçbirini yapmayan çocuğu kurallar bilmez (dondurma onu `/proc` içinde bulur); başkasına karşı yanlış müdahale tetikletmek hakemle sınırlıdır, imkânsız değildir |
 | **Root, çekirdek kodu olmadan** | sinyaller, ptrace, Vigil'in BPF nesnelerine erişim ve cgroup'larına yazma reddedilir | `systemctl stop` bilerek çalışır; Vigil'in dosyalarındaki değişiklik bildirilir, **engellenmez**; `vigil.disable=1` ile yeniden başlatma işe yarar ve ancak Vigil yeniden çalışırsa sonradan bildirilir |
 | **Çekirdek denetimi** | olağan dışı yerden modül ve BPF yüklemeleri bildirilir | Vigil yenilir. Kapsam dışı |
 
@@ -102,8 +102,10 @@ Core istemeyi bırakırsa sırların reddi üç dakika sonra kendiliğinden bite
   sayın. Ayrıca `vigil` uid'sini core ile paylaşır; yalnızca uid'ye bakan
   responder onun emirlerini de kabul eder.
 - **Responder, tarayıcı ve exec kapısı** root'tur. Tarayıcı ve kapı düşmanca
-  dosyaları okur; ayrıştırıcılar boyut ve iş sınırı olan güvenli Rust'tır ama
-  fuzzing yapılmadı.
+  dosyaları okur. Ayrıştırıcıların boyut ve iş sınırı vardır. Bir gece, tek
+  CPU'nun bir kısmıyla fuzzing yapıldı: hedef başına 1,2 milyon (YARA) ile 19
+  milyon (ağdaki adlar) arası girdi, bulgu yok ([nasıl](../fuzz/README.md)).
+  Bu bir başlangıçtır, kanıt değil.
 
 ## Hata anında davranış
 
@@ -118,9 +120,7 @@ mesajlarına bir hash ekler).
 ## Eldeki kanıt
 
 Debian 12/13, Ubuntu 24.04, Fedora 45 ve Arch'ta, 6.1'den 7.x'e çekirdeklerde
-858 host testi ve 87 VM betiği. VM'de program başlatma yaklaşık 30-45 µs uzar;
-boştaki servisler toplam bir CPU'nun yaklaşık %1'ini ve 140-160 MiB bellek
-kullanır (son düzeltmelerden kısa süre önce ölçüldü). Ölçülmüş yanlış alarm
+859 host testi ve 87 VM betiği. Maliyet: [ölçüldü](OVERHEAD.md) (İngilizce). Ölçülmüş yanlış alarm
 oranı, gerçek zararlı aileleriyle test ve başka araçlarla karşılaştırma yok.
 
 ## İnceleyenlere sorular

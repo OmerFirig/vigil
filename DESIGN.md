@@ -292,7 +292,7 @@ All limits are configurable. Hitting a limit is itself logged and reported.
 
 | Hook | Captures |
 |---|---|
-| `bprm_committed_creds` (exec), `sched_process_fork`, `sched_process_exit` + `task_free` | Process lifecycle, arguments, parent, cgroup. Exec is not taken from a tracepoint: Linux 7 skips a tracepoint program while the same program is preempted on that CPU |
+| `bprm_committed_creds` (exec), `sched_process_fork`, `sched_process_exit` + `task_free` | Process lifecycle, arguments, parent, cgroup. Exec is not taken from a tracepoint: Linux 7 skips a tracepoint program while the same program is preempted on that CPU. A skipped fork is reported by the first LSM program the child meets |
 | LSM `bprm_check_security` | Program about to run; **can deny instantly** from a verdict map filled by user space (it cannot wait for a scan, see §7.3) |
 | LSM `file_open` (filtered in kernel) | Access to sensitive paths (`~/.ssh`, browser profiles, `/etc/shadow`, persistence paths); **can deny** saved secrets to every program outside a rule's list (phase 3AC) |
 | LSM `bprm_check_security`, `bprm_committed_creds`, `task_alloc` into task storage | What each process executed, and its three parents: `mm->exe_file` can be changed by any user (`PR_SET_MM_MAP` in a user namespace) |
@@ -928,7 +928,7 @@ modules: ports, files, ssh-guard, web-guard, persistence
 
 ## 18. Protecting the defender itself
 
-This table is the goal. Built so far: privilege separation, `task_kill`/`ptrace`/`bpf`/cgroup protection, the hash-chained log, boot integrity, early start, output sanitisation, arbiter property tests and the fail-safe paths. **Not built:** signing, reproducible builds and SBOM, kernel denies for writes to Vigil's files (such writes are only reported), fuzzing.
+This table is the goal. Built so far: privilege separation, `task_kill`/`ptrace`/`bpf`/cgroup protection, the hash-chained log, boot integrity, early start, output sanitisation, arbiter property tests and the fail-safe paths. **Not built:** signing, reproducible builds and SBOM, kernel denies for writes to Vigil's files (such writes are only reported), continuous fuzzing (`fuzz/` runs by hand and weekly in CI).
 
 | Measure | Detail |
 |---|---|

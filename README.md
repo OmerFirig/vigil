@@ -106,16 +106,21 @@ vigil report          # what it would have done, and likely false alarms
 - Code that loads itself into anonymous memory is met by freezing, not by a deny.
 - DNS over HTTPS or TLS, QUIC, DNS answers and TLS through a proxy are not seen by name.
 - Browser profiles inside Flatpak and Snap are not watched.
-- There are no signed releases, no packages, no CI and no fuzzing yet.
+- There are no signed releases and no packages yet. The parsers have been fuzzed
+  for one night, not for months ([how](fuzz/README.md)).
 
-More, with the reasons: [threat model](docs/THREAT_MODEL.md).
+More, with the reasons: [threat model](docs/THREAT_MODEL.md). How it differs from
+Tetragon, Falco, KubeArmor and others, and when to use those instead:
+[comparison](docs/COMPARISON.md). What eBPF did not do as expected:
+[kernel notes](docs/KERNEL_NOTES.md). What it costs:
+[overhead](docs/OVERHEAD.md).
 
 ## Tests
 
 ```bash
-cargo test --workspace         # 858 tests, no root needed
+cargo test --workspace         # 859 tests, no root needed
 vm/provision.sh debian13       # once: prepares a VM image
-vm/run-tests.sh debian13       # 86 scripts in a throw-away QEMU VM
+vm/run-tests.sh debian13       # 87 scripts in a throw-away QEMU VM
 ```
 
 The VM scripts run imitated attacks in enforce mode and check that each one is
@@ -246,16 +251,21 @@ satırındaki `vigil.disable=1` Vigil'i açılışta kapalı tutar.
 - Kendini anonim belleğe yükleyen kod engellenmez, dondurulur.
 - DNS over HTTPS/TLS, QUIC, DNS cevapları ve proxy üzerinden TLS'in adı görülmez.
 - Flatpak ve Snap içindeki tarayıcı profilleri izlenmez.
-- İmzalı sürüm, paket, CI ve fuzzing henüz yok.
+- İmzalı sürüm ve paket henüz yok. Ayrıştırıcılar aylarca değil, bir gece
+  fuzzing gördü ([nasıl](fuzz/README.md), İngilizce).
 
-Nedenleriyle birlikte: [tehdit modeli](docs/THREAT_MODEL.tr.md).
+Nedenleriyle birlikte: [tehdit modeli](docs/THREAT_MODEL.tr.md). Tetragon, Falco,
+KubeArmor ve diğerlerinden farkı ve ne zaman onları seçmeniz gerektiği:
+[karşılaştırma](docs/COMPARISON.md) (İngilizce). eBPF'in beklendiği gibi
+davranmadığı yerler: [çekirdek notları](docs/KERNEL_NOTES.md) (İngilizce).
+Maliyeti: [ölçümler](docs/OVERHEAD.md) (İngilizce).
 
 ### Testler
 
 ```bash
-cargo test --workspace         # 858 test, root gerekmez
+cargo test --workspace         # 859 test, root gerekmez
 vm/provision.sh debian13       # bir kez: VM imajını hazırlar
-vm/run-tests.sh debian13       # tek kullanımlık QEMU VM'de 86 betik
+vm/run-tests.sh debian13       # tek kullanımlık QEMU VM'de 87 betik
 ```
 
 VM betikleri taklit saldırıları uygulama modunda çalıştırır; her birinin

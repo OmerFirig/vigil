@@ -131,7 +131,7 @@ Boşluk gerçek. Hafif, masaüstü + sunucu, kendi ML'i olan, geri alınabilir o
 
 | Araç | Ne yapar | Eksik yanı | Vigil'deki rolü |
 |---|---|---|---|
-| **Falco** | eBPF ile çalışma zamanı tespiti | Müdahale yok | Kural fikirleri için ilham |
+| **Falco** | eBPF ile çalışma zamanı tespiti | Kendisi müdahale etmez, uyarır | Kural fikirleri için ilham |
 | **Tetragon** | eBPF ile çekirdekte engelleme | Kubernetes odaklı | Engelleme mimarisi için örnek |
 | **Tracee** | eBPF izleme ve imzalar | Müdahale sınırlı | İmzalar için referans |
 | **CrowdSec** | Log tabanlı engelleme, topluluk listeleri | Süreç davranışı yok | `intel` modülü için kaynak |
@@ -321,7 +321,24 @@ Tasarım incelemesindeki bazı açıklar kodda kapandı:
 - **Vigil kapalıyken:** başlangıç ve oturum açma dosyalarının son hâli saklanıyor; Vigil kapalıyken değişenler açılışta bildiriliyor. Vigil'in kendi ayar ve programları da izleniyor.
 - **Onay akışı:** hız sınırına takılan eylemler artık `vigil approve` ile uygulanabiliyor. Tasarım incelemesindeki 8. bulgu da kodda kapandı: yolu nedeniyle korunan bir program saldırgan gibi davranırsa dokunulmaz değil, sahibin onayına düşüyor.
 
+### 9.6 Çekirdek davranışları ve benzer araçlar (2026-12-24)
+
+İngilizce ayrıntılar: [docs/KERNEL_NOTES.md](docs/KERNEL_NOTES.md), [docs/COMPARISON.md](docs/COMPARISON.md).
+
+- **Kayıp fork'ların nedeni:** Linux 7.0'dan beri tracepoint programları yarıda kesilebiliyor. Çekirdeğin "kendi kendini çağırma" sayacı ise CPU başına. Bir süreç program içindeyken CPU'yu kaybederse, o CPU'daki diğer bütün süreçler için program atlanıyor ve hiçbir kayıp sayacı artmıyor. Ölçüm (tek CPU, 1350 kısa program, `preempt=full`): çıkış programı 933-1082 kez atlandı.
+- **Çözüm:** LSM programlarında bu sayaç yok. Atlanan fork'u, çocuk sürecin karşılaştığı ilk LSM programı bildiriyor. Bu olmadan 1350'de 9 ve 31 fork kayboluyordu, bununla hiç.
+- **Bu bizim bulduğumuz bir hata değil:** Elastic `quark` aynı sorunu yaşayıp kprobe'a geçti; süreç başına sayan çekirdek yaması 2026-12-24'te birleştirilmemişti.
+- **Benzer araçlar:** önceden engelleyenler var (Tetragon `Override`, KubeArmor, fapolicyd, SeaBee). Ne çalışabileceği baştan belliyse izin listesi davranış kuralından güçlüdür. Okuduğum resmî sayfaların hiçbirinde müdahaleyi geri alma anlatılmıyor; Vigil'in ayrıldığı yer bu. Araçlar yan yana denenmedi.
+- **Ayrıştırıcılar:** düşman elinden çıkan veriyi okuyan altı parça için fuzz hedefleri `fuzz/` altında.
+
 ## 10. Kaynaklar
+
+Çekirdek ve benzer araçlar (2026-12-24'te okundu):
+- [Linux 7.0 tracing değişiklikleri](https://lkml.iu.edu/2602.1/07313.html) ve [zamanlayıcı değişiklikleri](https://lkml.iu.edu/2602.1/00765.html)
+- [bpf: Check recursion per task for preemptible programs](https://github.com/kernel-patches/bpf/pull/15105)
+- [elastic/quark #557](https://github.com/elastic/quark/pull/557)
+- [Tetragon: Enforcement](https://tetragon.io/docs/concepts/enforcement/), [Falco SSS](https://falco.org/about/faq/), [KubeArmor](https://docs.kubearmor.io/kubearmor), [Tracee güvenlik modeli](https://aquasecurity.github.io/tracee/dev/docs/security-model), [fapolicyd](https://github.com/linux-application-whitelisting/fapolicyd), [SeaBee](https://code.nsa.gov/seabee/capabilities)
+- [BPFence (arXiv 2609.13930)](https://arxiv.org/abs/2609.13930)
 
 eBPF çalışma zamanı güvenliği:
 - [Tetragon vs Falco runtime security 2026 (Safeguard)](https://safeguard.sh/resources/blog/tetragon-vs-falco-runtime-security-2026)

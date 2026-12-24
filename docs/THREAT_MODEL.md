@@ -50,7 +50,7 @@ namespace, names of user-created cgroups, file contents, network names.
 | **Remote, through a service** (web shell, reverse shell, download and run) | rules on descent and behaviour; freeze, kill, deny the file, block the port or remote address | the first command runs; a payload that stays inside the server process and touches nothing watched is not seen |
 | **Malware running as the user** (infostealer, bad package, ransomware) | refuses browser secrets, keyrings and wallets to every program that does not own them; watches persistence places and mass rewriting of documents | a program that is allowed to read can be misused (see below); SSH keys on desktops and cloud tokens are only reported; about 20 files are lost before a ransomware freeze; X11 key logging is not seen |
 | **Local user who wants root** | a process that becomes root without a system call that grants it is frozen | an exploit that never starts a program afterwards is missed |
-| **Local user against Vigil** | event budgets per process and per user, reserved ring buffer, bounded queues, limits per user on the socket | Linux 7 can skip fork events on a crowded CPU (120 of 1350 in the worst run; none since six copies of the program watch for them, which makes a loss unlikely, not impossible); wrongly triggering a response against someone else is limited by the arbiter, not ruled out |
+| **Local user against Vigil** | event budgets per process and per user, reserved ring buffer, bounded queues, limits per user on the socket | Linux 7 skips tracing programs on a crowded CPU ([why](KERNEL_NOTES.md#1-a-preempted-tracing-program-hides-events-of-other-tasks)); a skipped fork is reported when the child first opens a file, uses a socket or executes something, so a child that does none of this stays unknown to the rules (a freeze finds it in `/proc`); wrongly triggering a response against someone else is limited by the arbiter, not ruled out |
 | **Root, without kernel code** | signals, ptrace, access to Vigil's BPF objects and writes to its cgroups are refused | `systemctl stop` works by design; changes to Vigil's files are reported, **not** refused; a reboot with `vigil.disable=1` works and is reported only afterwards, if Vigil starts again |
 | **Kernel control** | module and BPF loads from unusual places are reported | Vigil is defeated. Out of scope |
 
@@ -101,8 +101,10 @@ If core stops asking, refusals of secrets end by themselves after three minutes.
   root. It also shares the uid `vigil` with core, so the responder, which checks
   only the uid, would accept its commands.
 - **Responder, scanner and exec gate** are root. The scanner and gate read
-  hostile files; parsers are safe Rust with limits on size and work, but have
-  not been fuzzed.
+  hostile files. Their parsers have limits on size and work. They were fuzzed for
+  one night on part of one CPU, 1.2 million inputs (YARA) to 19 million
+  (network names) for each target, without a finding ([how](../fuzz/README.md)).
+  That is a start, not proof.
 
 ## Failure behaviour
 
@@ -115,10 +117,8 @@ it, but root can rewrite the whole chain unless a hash was sent elsewhere
 
 ## Evidence so far
 
-858 host tests and 87 VM scripts on Debian 12/13, Ubuntu 24.04, Fedora 45 and
-Arch, kernels 6.1 to 7.x. In a VM, starting a program costs about 30 to 45 µs
-more; the idle services use about 1 % of one CPU and 140 to 160 MiB together
-(measured shortly before the last fixes). There is no measured false-positive
+859 host tests and 87 VM scripts on Debian 12/13, Ubuntu 24.04, Fedora 45 and
+Arch, kernels 6.1 to 7.x. Costs: [measured](OVERHEAD.md). There is no measured false-positive
 rate, no test against real malware families, and no comparison with other tools.
 
 ## Questions for reviewers
