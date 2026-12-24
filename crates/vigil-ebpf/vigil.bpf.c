@@ -78,6 +78,12 @@ struct guard_who {
 	struct vigil_inode_key net; /* kept off the network by this entry of DENY_NET (ino 0: none) */
 	__u64 old;	     /* descends, without an exec, from a process older than the sensor */
 	struct vigil_watch_key env; /* `self` is a script that env(1), in this directory, is about to start */
+	/* Its fork, for fork_late(). */
+	__u64 up_start;
+	__u32 up_tgid;
+	__u32 up_euid; /* expected of its parent then (CREDS) */
+	__u8 late;     /* it has done nothing yet */
+	__u8 shares;
 };
 
 struct {
@@ -855,6 +861,8 @@ static __always_inline void check_jump(struct task_struct *t, __u32 euid)
 	*e = 0;
 }
 
+static __noinline int fork_late(void);
+
 SEC("lsm/task_fix_setuid")
 int BPF_PROG(vigil_fix_setuid, struct cred *new, const struct cred *old, int flags, int ret)
 {
@@ -862,6 +870,7 @@ int BPF_PROG(vigil_fix_setuid, struct cred *new, const struct cred *old, int fla
 
 	if (ret)
 		return ret;
+	fork_late();
 	/* Most exploits call setuid(0) next: look before it covers the traces. */
 	check_jump(t, BPF_CORE_READ(old, euid.val));
 	set_expected(t, BPF_CORE_READ(new, euid.val), BPF_ANY);
@@ -876,15 +885,19 @@ void BPF_PROG(vigil_committed_creds, struct linux_binprm *bprm)
 	set_expected(t, BPF_CORE_READ(t, real_cred, euid.val), BPF_ANY);
 }
 
-static __always_inline void fork_creds(struct task_struct *parent, struct task_struct *child)
+static __always_inline __u32 expected_of(struct task_struct *t)
 {
 	struct vigil_thread_key k = {};
-	__u32 euid, *e;
+	__u32 *e;
 
-	thread_key(parent, &k);
+	thread_key(t, &k);
 	e = bpf_map_lookup_elem(&CREDS, &k);
-	euid = e ? *e : BPF_CORE_READ(parent, real_cred, euid.val);
-	set_expected(child, euid, BPF_ANY);
+	return e ? *e : BPF_CORE_READ(t, real_cred, euid.val);
+}
+
+static __always_inline void fork_creds(struct task_struct *parent, struct task_struct *child)
+{
+	set_expected(child, expected_of(parent), BPF_ANY);
 }
 
 SEC("lsm/bprm_creds_for_exec")
@@ -892,8 +905,10 @@ int BPF_PROG(vigil_privilege_jump, struct linux_binprm *bprm, int ret)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
 
-	if (!ret)
+	if (!ret) {
+		fork_late();
 		check_jump(t, BPF_CORE_READ(t, real_cred, euid.val));
+	}
 	return ret;
 }
 
@@ -1203,15 +1218,43 @@ static __always_inline void fork_done(struct task_struct *parent, struct task_st
 		return 0;                                                                    \
 	}
 
-/* The kernel skips a program that is unfinished on this CPU, in a task that
- * was preempted. One more such task for every copy: a fork is lost only when
- * all of them are unfinished. The first to run reports, the others return. */
+/* Since tracepoints can be preempted (Linux 7), the kernel skips a program that
+ * is unfinished on this CPU in another task. A second one catches most of
+ * those; what both miss is reported by fork_late(). */
 FORK_PROG(vigil_fork)
 FORK_PROG(vigil_fork_2)
-FORK_PROG(vigil_fork_3)
-FORK_PROG(vigil_fork_4)
-FORK_PROG(vigil_fork_5)
-FORK_PROG(vigil_fork_6)
+
+/* The current task's own fork, when the tracepoint programs were skipped.
+ * Called by the LSM programs (never skipped) a new process meets first: before
+ * it opens a file, uses the network, or executes. One that only computes stays
+ * unknown until then; a freeze finds it in /proc. */
+static __noinline int fork_late(void)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+	struct guard_who *w = bpf_task_storage_get(&GUARD_WHO, t, 0, 0);
+	struct vigil_task_record *r;
+
+	if (!w || !w->late)
+		return 0;
+	w->late = 0;
+	set_expected(t, w->up_euid, BPF_NOEXIST);
+	if (BPF_CORE_READ(t, pid) != BPF_CORE_READ(t, tgid) || reported(VIGIL_KIND_FORK, t))
+		return 0;
+	r = bpf_ringbuf_reserve(&EVENTS, sizeof(*r), 0);
+	if (!r) {
+		drop(VIGIL_KIND_FORK);
+		return 0;
+	}
+	task_header(r, VIGIL_KIND_FORK);
+	r->child_tgid = r->tgid;
+	r->child_start_ns = r->start_time_ns;
+	r->tgid = r->tid = w->up_tgid;
+	r->start_time_ns = w->up_start;
+	r->boot_ns = r->child_start_ns; /* when it happened: user space sorts by this */
+	r->shares = w->shares;
+	bpf_ringbuf_submit(r, 0);
+	return 0;
+}
 
 /* The last thread of a process exited. `p` need not be the current task. */
 static __always_inline void exit_done(struct task_struct *p, int gone)
@@ -1544,6 +1587,8 @@ static __always_inline int older_than_guard(struct task_struct *t)
 	return !c || !c->loaded_ns || BPF_CORE_READ(t, group_leader, start_boottime) < c->loaded_ns;
 }
 
+#define CLONE_VM_ 0x100
+#define CLONE_FILES_ 0x400
 #define CLONE_THREAD_ 0x10000
 
 /* Not the fork tracepoint: the kernel can skip its programs. */
@@ -1557,15 +1602,18 @@ int BPF_PROG(vigil_guard_fork, struct task_struct *task, unsigned long clone_fla
 	if (ret)
 		return ret;
 	mine = bpf_task_storage_get(&GUARD_WHO, cur, 0, 0);
-	if (!mine && !older_than_guard(cur))
-		return 0;
 	its = bpf_task_storage_get(&GUARD_WHO, task, 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (!its)
 		return 0;
+	its->up_tgid = BPF_CORE_READ(cur, tgid);
+	its->up_start = BPF_CORE_READ(cur, group_leader, start_boottime);
+	its->up_euid = expected_of(cur);
+	its->shares = (clone_flags & (CLONE_VM_ | CLONE_FILES_)) != 0;
+	its->late = 1;
 	if (net_off(cur, &rule))
 		its->net = rule;
 	if (!mine) {
-		its->old = 1;
+		its->old = older_than_guard(cur);
 		return 0;
 	}
 	its->old = mine->old;
@@ -2393,6 +2441,7 @@ int BPF_PROG(vigil_file_open, struct file *file, int ret)
 			return 0;
 		}
 	}
+	fork_late();
 	if (want && *want != 0 && *want == (__u32)(bpf_get_current_pid_tgid() >> 32)) {
 		e = new_event(VIGIL_KIND_FILE_IDENTITY);
 		if (!e)
@@ -2594,6 +2643,7 @@ int BPF_PROG(vigil_socket_create, int family, int type, int protocol, int kern, 
 	struct vigil_inode_key rule = {};
 	struct vigil_event *e;
 
+	fork_late();
 	/* A program kept off the network gets only sockets whose traffic the
 	 * hooks below can judge: SCTP, RDS and others connect in ways of their own. */
 	if (!ret && !kern && !judged_socket(family, protocol) && net_off(bpf_get_current_task_btf(), &rule))
@@ -2634,6 +2684,7 @@ int BPF_PROG(vigil_connect, struct socket *sock, struct sockaddr *address, int a
 {
 	if (ret)
 		return ret;
+	fork_late();
 	return handle_net(VIGIL_KIND_CONNECT, sock, address, addrlen) ? -EACCES : 0;
 }
 
@@ -2661,6 +2712,7 @@ int BPF_PROG(vigil_net_send, struct socket *sock, struct msghdr *msg, int size, 
 	__u8 a[16] __attribute__((aligned(8))) = {};
 	__u16 family, port;
 
+	fork_late();
 	if (ret || !net_off(bpf_get_current_task_btf(), &rule))
 		return ret;
 	sk = BPF_CORE_READ(sock, sk);

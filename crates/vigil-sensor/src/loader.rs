@@ -19,10 +19,6 @@ use std::time::Duration;
 const TRACEPOINTS: &[(&str, &str)] = &[
     ("vigil_fork", "sched_process_fork"),
     ("vigil_fork_2", "sched_process_fork"),
-    ("vigil_fork_3", "sched_process_fork"),
-    ("vigil_fork_4", "sched_process_fork"),
-    ("vigil_fork_5", "sched_process_fork"),
-    ("vigil_fork_6", "sched_process_fork"),
     ("vigil_exit", "sched_process_exit"),
     ("vigil_cgroup_attach", "cgroup_attach_task"),
     ("vigil_cgroup_new", "cgroup_mkdir"),

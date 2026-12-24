@@ -4,8 +4,16 @@
 # (kernels that can preempt a tracepoint program skip the nested call).
 source "$(dirname "$0")/lib.sh"
 
-trap 'vigil_uninstall >/dev/null 2>&1; for p in "${BG_PIDS[@]}"; do kill -9 "$p" 2>/dev/null; done' EXIT
+trap '[[ -z ${WAS:-} ]] || echo "$WAS" >$PRE; vigil_uninstall >/dev/null 2>&1; for p in "${BG_PIDS[@]}"; do kill -9 "$p" 2>/dev/null; done' EXIT
 vigil_install shadow server
+# How the kernel may preempt itself matters most: under `full` it does so
+# inside our programs too, so that is tried where the kernel can change it.
+# PREEMPT=lazy asks for another mode.
+PRE=/sys/kernel/debug/sched/preempt WAS=
+if [[ -w $PRE ]]; then
+    WAS=$(sed -E 's/.*\((\w+)\).*/\1/' $PRE)
+    echo "${PREEMPT:-full}" >$PRE || fail "no preemption mode ${PREEMPT:-full}"
+fi
 misses() { python3 "$(dirname "$0")/prog_misses.py"; }
 start_bg follow "$BIN_DIR/vigil" --json events --follow
 sleep 1
@@ -44,13 +52,12 @@ for line in open("/tmp/follow.log", errors="replace"):
         exited.add(key)
 got = set(pids.values())
 print(f"{want} programs: {len(pids)} execs, {len(got & forked)} forks, {len(got & exited)} exits, {wrong} wrong, {twice} reported twice")
-# Forks have only tracepoints, and both can be skipped when a crowded CPU
-# preempts them. An exec names the parent too, so a few may be missing.
-sys.exit(not (len(pids) == len(got & exited) == want and len(got & forked) >= want * 0.97 and wrong == twice == 0))
+sys.exit(not (len(pids) == len(got & exited) == len(got & forked) == want and wrong == twice == 0))
 PY
 rc=0; python3 /tmp/vt98.py $(((N + 1) * M)) || rc=1
 echo "kernel $(uname -r), skipped after:"; misses
 V status | grep -i drops
+[[ -z $WAS ]] || echo "preemption: $(cat $PRE)"
 (( rc == 0 )) || fail "program starts, forks or exits are missing"
 
 # What follows argv in memory is the environment: it must stay there.

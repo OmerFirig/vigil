@@ -55,7 +55,10 @@ closes this.
   `26-deny-net.sh` 172 and 194 of 1600 processes came out free; with
   `lsm/task_alloc` none.
 - **Lost forks:** two copies of the fork program still lost 18 to 29 of 1350
-  under load, and 120 once. With six copies: none.
+  under load, and 120 once. `lsm/task_alloc` now notes the parent in the
+  child's task storage; if the tracepoint was skipped, the first LSM program
+  the child meets reports the fork (`fork_late()`). None lost, also under
+  `preempt=full`, where the version without it loses 9 and 31.
 - **The scanner could be frozen by anybody:** it opens the files a script gets as
   arguments, and its own unit, in `/vigil.slice`, was not trusted as a service.
   A script with a cookie file as argument was enough. Vigil's units count now.
