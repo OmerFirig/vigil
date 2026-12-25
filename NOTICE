@@ -10,4 +10,11 @@ kernel lets only GPL-compatible programs use the BPF LSM hooks and many of
 the helpers Vigil needs.
 
 The Geologica fonts in crates/vigil-gui/fonts/ are under the SIL Open Font
-License 1.1 (see OFL.txt there). Third-party crates keep their own licences.
+License 1.1 (see OFL.txt there). The same fonts draw the figures in docs/img/
+and the headings of the PDF files in docs/. Third-party crates keep their own
+licences.
+
+The icons in docs/book/icons.json, docs/img/ and the PDF files are Material
+Symbols by Google, under the Apache License 2.0. The PDF files also embed parts
+of the fonts C059 (URW++, AGPL 3 with an exception for embedding in documents)
+and Hack (MIT and Bitstream Vera licences); neither font is in this repository.

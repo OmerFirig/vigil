@@ -33,6 +33,15 @@ cannot answer alone. Open an issue for design criticism, and see
 
 ## How it works
 
+Two illustrated handbooks tell the whole story, also in Turkish:
+
+- **[How does Vigil work?](docs/HOW_IT_WORKS.md)** ([PDF](docs/HOW_IT_WORKS.pdf))
+  for people who know nothing about security or Linux.
+- **[Inside Vigil](docs/INTERNALS.md)** ([PDF](docs/INTERNALS.pdf)) for people who
+  know Linux and eBPF: hooks, maps, trust, failure and the reasons.
+
+In short:
+
 ```text
  kernel ─────────────────────────────────────────────────────────────────
    BPF LSM + tracepoints: exec, fork, exit, connect, bind, listen,
@@ -180,6 +189,15 @@ bildiğim açıklar ve tek başıma cevaplayamadığım sorular orada. Tasarım
 eleştirileri için issue açın; güvenlik açıkları için [SECURITY.md](SECURITY.md).
 
 ### Nasıl çalışır
+
+Bütün hikâyeyi iki resimli belge anlatır:
+
+- **[Vigil nasıl çalışır?](docs/HOW_IT_WORKS.tr.md)** ([PDF](docs/HOW_IT_WORKS.tr.pdf)):
+  güvenlik ya da Linux hakkında hiçbir şey bilmeyenler için.
+- **[Vigil'in içi](docs/INTERNALS.tr.md)** ([PDF](docs/INTERNALS.tr.pdf)): Linux ve
+  eBPF bilenler için; kancalar, haritalar, güven, bozulma ve gerekçeler.
+
+Kısaca:
 
 ```text
  çekirdek ───────────────────────────────────────────────────────────────
