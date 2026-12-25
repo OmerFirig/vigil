@@ -25,8 +25,10 @@ fn main() {
         }
     }
 
+    // v3 has the 32-bit atomic operations. It is the default only since clang 20,
+    // and Linux 5.12 already knows it.
     let status = Command::new("clang")
-        .args(["-O2", "-g", "-target", "bpf", "-D__TARGET_ARCH_x86", "-Wall", "-Werror", "-Wno-missing-declarations"])
+        .args(["-O2", "-g", "-target", "bpf", "-mcpu=v3", "-D__TARGET_ARCH_x86", "-Wall", "-Werror", "-Wno-missing-declarations"])
         .arg("-I").arg(&out)
         .arg("-I").arg(&src)
         .arg("-c").arg(src.join("vigil.bpf.c"))

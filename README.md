@@ -84,7 +84,7 @@ Use a virtual machine first. You need:
 - Linux 6.1 or newer with BPF LSM (`bpf` in `/sys/kernel/security/lsm`; if it
   is missing, add it to `lsm=` on the kernel command line), BTF, cgroup v2 and
   systemd, on x86_64
-- to build: stable Rust, clang, libbpf headers, bpftool
+- to build: stable Rust, clang 18 or newer, libbpf headers, bpftool
 
 ```bash
 git clone https://github.com/OmerFirig/vigil.git && cd vigil
@@ -238,7 +238,7 @@ Henüz var olmayan kısımları da içeren uzun vadeli tasarım: [DESIGN.md](DES
 Önce sanal makinede deneyin. Gerekenler: x86_64 üzerinde BPF LSM'i açık Linux
 6.1 ya da yenisi (`/sys/kernel/security/lsm` içinde `bpf`; yoksa çekirdek
 satırındaki `lsm=` listesine ekleyin), BTF, cgroup v2, systemd. Derlemek için
-kararlı Rust, clang, libbpf başlık dosyaları ve bpftool.
+kararlı Rust, clang 18 ya da yenisi, libbpf başlık dosyaları ve bpftool.
 
 ```bash
 git clone https://github.com/OmerFirig/vigil.git && cd vigil
